@@ -1,0 +1,7 @@
+# No GPU visible (/dev/dri missing): videos are converted on the CPU. install.sh adds this file to
+# COMPOSE_FILE in .env when the machine has no usable GPU, so docker-compose.yml itself stays unchanged.
+# Needs Docker Compose 2.24 or newer (for !reset).
+services:
+  photox:
+    devices: !reset []
+    group_add: !reset []

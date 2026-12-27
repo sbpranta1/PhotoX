@@ -1,0 +1,16 @@
+# Automatic HTTPS (Let's Encrypt) for PhotoX. Set PHOTOX_DOMAIN in .env and point
+# its DNS A/AAAA record at your home IP, with ports 80 and 443 forwarded to this server.
+{$PHOTOX_DOMAIN:localhost} {
+	encode zstd gzip
+	# Large uploads (videos) stream straight through; no body size limit here.
+	reverse_proxy photox:3000 {
+		flush_interval -1
+	}
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		# Map tiles (OpenStreetMap) and Google Maps key restrictions need the site origin as referrer.
+		Referrer-Policy strict-origin-when-cross-origin
+		-Server
+	}
+}

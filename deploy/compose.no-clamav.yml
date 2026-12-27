@@ -1,0 +1,10 @@
+# No virus scanner (machines with less than about 4 GB of RAM: ClamAV alone needs 1.5 GB). install.sh adds this
+# file to COMPOSE_FILE in .env when you answer no to the scanner. Uploads are still checked by their content
+# (only real photos and videos are accepted); they are just not scanned for known malware.
+services:
+  photox:
+    environment:
+      CLAMAV_HOST: ""
+  clamav:
+    # A profile nobody turns on: the service is never started.
+    profiles: [clamav-disabled]

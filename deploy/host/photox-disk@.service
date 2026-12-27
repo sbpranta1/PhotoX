@@ -1,0 +1,13 @@
+[Unit]
+Description=PhotoX encrypted database disk request
+After=docker.service
+
+[Service]
+ExecStart=/usr/local/sbin/photox-disk serve
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+RuntimeMaxSec=120
+NoNewPrivileges=yes
+# Deliberately no PrivateTmp/ProtectSystem/ProtectHome: those give the helper its own mount namespace,
+# and the volume it mounts would then be invisible to Docker.

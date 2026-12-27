@@ -1,0 +1,224 @@
+#!/bin/bash
+# PhotoX system backup: what you need to rebuild the server after the operating system drive dies.
+#
+# The photos and the database live on the RAID (PHOTOX_ROOT) and in your restic backups. What lives only on
+# the OS drive is collected here: .env (database password, tunnel token), the installer's answers, the
+# encrypted-database helper config, firewall/SSH/kernel drop-ins, and backups of the LUKS headers.
+# The bundle is sealed to a public key from the PhotoX vault, so this job never needs the passphrase and
+# only your vault passphrase or recovery key can open it. It is written to PHOTOX_ROOT/data/backup, which
+# the PhotoX backup job copies off the machine with everything else every night.
+#
+#   sudo photox-sysbackup run                  make the bundle now (a systemd timer does this every night)
+#   sudo photox-sysbackup open FILE [DIR]      open a bundle with the passphrase into DIR (default /run/photox-restore)
+#   sudo photox-sysbackup trust-new-key        accept a changed vault key (only after you set up a new vault)
+#   sudo photox-sysbackup install              install this script and the nightly timer
+#
+# Reads /etc/photox/install.conf (written by install.sh), or /etc/photox/disk.conf.
+set -euo pipefail
+umask 077
+
+CONF=/etc/photox/install.conf
+DISK_CONF=/etc/photox/disk.conf
+PINNED=/etc/photox/system-backup.pub
+IMAGE=${PHOTOX_IMAGE:-photox:latest}
+BUNDLE_NAME=photox-system.pxs
+
+die() { echo "photox-sysbackup: $*" >&2; exit 1; }
+say() { echo "$*" >&2; }
+need_root() { [ "$(id -u)" = 0 ] || die "run this with sudo"; }
+
+# KEY=value files written by install.sh / photox-disk; read without running them.
+conf_get() {
+  [ -r "$2" ] || return 0
+  local v
+  v=$(grep -E "^$1=" "$2" 2>/dev/null | tail -n1) || true
+  v=${v#*=}
+  printf '%s' "$v" | tr -d '"'"'"'\r'
+}
+
+load_conf() {
+  INSTALL_DIR=$(conf_get INSTALL_DIR "$CONF")
+  PHOTOX_ROOT=$(conf_get PHOTOX_ROOT "$CONF")
+  STORAGE_LUKS_UUID=$(conf_get STORAGE_LUKS_UUID "$CONF")
+  [ -n "$INSTALL_DIR" ] || INSTALL_DIR=$(conf_get COMPOSE_DIR "$DISK_CONF")
+  [ -n "$PHOTOX_ROOT" ] || PHOTOX_ROOT=$(conf_get PHOTOX_ROOT "$DISK_CONF")
+  [ -n "$PHOTOX_ROOT" ] || PHOTOX_ROOT=$(conf_get PHOTOX_ROOT "${INSTALL_DIR:-/nonexistent}/.env")
+  PHOTOX_ROOT=${PHOTOX_ROOT:-/srv/photox}
+  DB_LUKS=$(conf_get CONTAINER "$DISK_CONF"); DB_LUKS=${DB_LUKS:-$PHOTOX_ROOT/db.luks}
+  OUT_DIR=$PHOTOX_ROOT/data/backup
+}
+
+valid_key_line() { printf '%s' "$1" | grep -Eq '^photox-system-key 1 [0-9a-f-]{36} [A-Za-z0-9+/]{43}=$'; }
+
+# A throw-away container from the PhotoX image: no network, nothing kept.
+sandbox() { docker run --rm -i --network none --read-only --tmpfs /tmp -e BUN_RUNTIME_TRANSPILER_CACHE_PATH=0 --cap-drop ALL --security-opt no-new-privileges "$@"; }
+
+pinned_key() {
+  served="$PHOTOX_ROOT/data/system-backup.pub"
+  [ -r "$served" ] || [ -r "$PINNED" ] || die "no vault key yet: create the vault (or unlock PhotoX once) so it writes $served"
+  if [ ! -r "$PINNED" ]; then
+    line=$(head -n1 "$served")
+    valid_key_line "$line" || die "$served does not look like a PhotoX key"
+    mkdir -p /etc/photox
+    printf '%s\n' "$line" > "$PINNED"
+    chmod 0644 "$PINNED"
+    say "Pinned the vault's system backup key in $PINNED"
+  fi
+  line=$(head -n1 "$PINNED")
+  valid_key_line "$line" || die "$PINNED is damaged (delete it and run again to re-pin)"
+  if [ -r "$served" ] && [ "$(head -n1 "$served")" != "$line" ]; then
+    die "the key in $served is not the pinned one. If you set up a new vault on purpose: sudo photox-sysbackup trust-new-key. Otherwise someone changed it; do not trust this server's data folder"
+  fi
+  printf '%s' "$line"
+}
+
+copy_if() { # copy_if SRC DEST_IN_STAGE
+  [ -e "$1" ] || return 0
+  mkdir -p "$(dirname "$STAGE/$2")"
+  cp -a "$1" "$STAGE/$2"
+}
+
+run() {
+  need_root
+  load_conf
+  command -v docker >/dev/null || die "docker is not installed"
+  docker image inspect "$IMAGE" >/dev/null 2>&1 || die "image $IMAGE not found (build PhotoX first)"
+  key=$(pinned_key)
+  STAGE=$(mktemp -d /run/photox-sys.XXXXXX)
+  trap 'rm -rf "$STAGE" "${OUT_DIR:-/nonexistent}/.$BUNDLE_NAME.tmp"' EXIT
+
+  [ -n "$INSTALL_DIR" ] && copy_if "$INSTALL_DIR/.env" app/.env
+  [ -n "$INSTALL_DIR" ] && copy_if "$INSTALL_DIR/.env.before-encrypted-db" app/.env.before-encrypted-db
+  for f in /etc/photox/install.conf /etc/photox/disk.conf /etc/photox/system-backup.pub \
+           /etc/fstab /etc/crypttab /etc/mdadm/mdadm.conf \
+           /etc/ssh/sshd_config.d/10-photox.conf /etc/sysctl.d/90-photox.conf /etc/security/limits.d/90-nocore.conf \
+           /etc/ufw/user.rules /etc/ufw/user6.rules /etc/fail2ban/jail.d/sshd.local \
+           /etc/systemd/system/docker.service.d/photox-storage.conf; do
+    copy_if "$f" "files$f"
+  done
+  # LUKS headers: if one gets damaged, the data behind it is gone even with the right passphrase. A header
+  # backup is no use to anyone without that passphrase (or the PhotoX vault for db.luks).
+  if [ -f "$DB_LUKS" ] && command -v cryptsetup >/dev/null; then
+    mkdir -p "$STAGE/luks"
+    cryptsetup luksHeaderBackup "$DB_LUKS" --header-backup-file "$STAGE/luks/db.luks.header" || say "warning: could not back up the db.luks header"
+  fi
+  if [ -n "$STORAGE_LUKS_UUID" ] && [ -e "/dev/disk/by-uuid/$STORAGE_LUKS_UUID" ]; then
+    mkdir -p "$STAGE/luks"
+    cryptsetup luksHeaderBackup "/dev/disk/by-uuid/$STORAGE_LUKS_UUID" --header-backup-file "$STAGE/luks/storage-$STORAGE_LUKS_UUID.header" || say "warning: could not back up the storage LUKS header"
+  fi
+  mkdir -p "$STAGE/info"
+  {
+    echo "made:     $(date -Is)"
+    echo "host:     $(hostname)"
+    echo "photox:   $(grep -m1 '"version"' "${INSTALL_DIR:-/nonexistent}/server/package.json" 2>/dev/null | tr -dc '0-9.')"
+    echo "root:     $PHOTOX_ROOT"
+    echo "app:      ${INSTALL_DIR:-unknown}"
+    . /etc/os-release 2>/dev/null && echo "os:       ${PRETTY_NAME:-}"
+    echo "compose:  $(docker compose version --short 2>/dev/null)"
+  } > "$STAGE/info/manifest.txt"
+  lsblk -o NAME,SIZE,TYPE,FSTYPE,LABEL,UUID,MOUNTPOINT > "$STAGE/info/lsblk.txt" 2>/dev/null || true
+  command -v mdadm >/dev/null && mdadm --detail --scan > "$STAGE/info/mdadm-scan.txt" 2>/dev/null || true
+  (ufw status verbose > "$STAGE/info/ufw.txt") 2>/dev/null || true
+
+  mkdir -p "$OUT_DIR"
+  chown 1000:1000 "$PHOTOX_ROOT/data/backup" 2>/dev/null || true
+  chmod 0700 "$OUT_DIR"
+  tmp="$OUT_DIR/.$BUNDLE_NAME.tmp"
+  tar -C "$STAGE" -czf - . | sandbox "$IMAGE" bun scripts/sysbundle.ts seal "$key" > "$tmp" || die "sealing failed"
+  [ -s "$tmp" ] || die "sealing produced nothing"
+  [ -f "$OUT_DIR/$BUNDLE_NAME" ] && mv -f "$OUT_DIR/$BUNDLE_NAME" "$OUT_DIR/$BUNDLE_NAME.prev"
+  chown 1000:1000 "$tmp"; chmod 0600 "$tmp"
+  mv -f "$tmp" "$OUT_DIR/$BUNDLE_NAME"
+  say "System backup written: $OUT_DIR/$BUNDLE_NAME ($(du -h "$OUT_DIR/$BUNDLE_NAME" | cut -f1)). The next PhotoX backup copies it off the machine."
+}
+
+read_secret() {
+  if [ -n "${PHOTOX_PASSPHRASE:-}" ]; then REPLY=$PHOTOX_PASSPHRASE; return; fi
+  printf '%s' "$1" > /dev/tty
+  stty -echo < /dev/tty 2>/dev/null || true
+  IFS= read -r REPLY < /dev/tty || true
+  stty echo < /dev/tty 2>/dev/null || true
+  echo > /dev/tty
+}
+
+# open FILE [DIR] [VAULT_FILE]
+open_bundle() {
+  need_root
+  load_conf
+  file=${1:-}; dest=${2:-/run/photox-restore}; vf=${3:-}
+  [ -f "$file" ] || die "usage: photox-sysbackup open FILE [DIR]"
+  docker image inspect "$IMAGE" >/dev/null 2>&1 || die "image $IMAGE not found (build PhotoX first)"
+  if [ -z "$vf" ]; then
+    for c in "$PHOTOX_ROOT/data/vault.json" "$PHOTOX_ROOT/library/.photox-vault.json"; do [ -f "$c" ] && { vf=$c; break; }; done
+  fi
+  [ -n "$vf" ] && [ -f "$vf" ] || die "no vault file found (give it as the third argument: a vault.json or .photox-vault.json)"
+  work=$(mktemp -d /run/photox-open.XXXXXX)
+  trap 'rm -rf "$work"' EXIT
+  install -m 0600 -o 1000 -g 1000 "$file" "$work/bundle.pxs"
+  install -m 0600 -o 1000 -g 1000 "$vf" "$work/vault.json"
+  chown 1000:1000 "$work"
+  read_secret "PhotoX vault passphrase or recovery key: "
+  [ -n "$REPLY" ] || die "no passphrase given"
+  mkdir -p "$dest"; chmod 0700 "$dest"
+  if ! printf '%s\n' "$REPLY" | sandbox -v "$work:/in:ro" -e PHOTOX_DATA_DIR=/in "$IMAGE" bun scripts/sysbundle.ts open /in/bundle.pxs > "$work/plain.tgz.part"; then
+    REPLY=""
+    die "could not open the bundle (see the message above)"
+  fi
+  REPLY=""
+  tar -C "$dest" -xzf "$work/plain.tgz.part" || die "the bundle opened but did not unpack"
+  say "Opened into $dest:"
+  (cd "$dest" && find . -type f | sed 's|^\./|  |' | sort) >&2
+}
+
+trust_new_key() {
+  need_root
+  load_conf
+  served="$PHOTOX_ROOT/data/system-backup.pub"
+  line=$(head -n1 "$served" 2>/dev/null || true)
+  valid_key_line "$line" || die "$served is missing or not a PhotoX key (unlock PhotoX first)"
+  printf 'Trust this vault key from now on?\n  %s\nType yes: ' "$line" >&2
+  read -r yn
+  [ "$yn" = yes ] || die "unchanged"
+  mkdir -p /etc/photox
+  printf '%s\n' "$line" > "$PINNED"; chmod 0644 "$PINNED"
+  say "Pinned. Run: sudo photox-sysbackup run"
+}
+
+install_self() {
+  need_root
+  here=$(cd "$(dirname "$0")" && pwd)
+  install -m 0755 "$here/photox-sysbackup" /usr/local/sbin/photox-sysbackup
+  cat > /etc/systemd/system/photox-sysbackup.service <<'UNIT'
+[Unit]
+Description=PhotoX system backup (sealed copy of the OS-drive settings)
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/photox-sysbackup run
+UNIT
+  cat > /etc/systemd/system/photox-sysbackup.timer <<'UNIT'
+[Unit]
+Description=Nightly PhotoX system backup, before the 03:00 PhotoX backup
+
+[Timer]
+OnCalendar=*-*-* 02:30:00
+RandomizedDelaySec=10min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+UNIT
+  systemctl daemon-reload
+  systemctl enable --now photox-sysbackup.timer >/dev/null
+  say "Installed: /usr/local/sbin/photox-sysbackup and photox-sysbackup.timer (nightly at about 02:30)"
+}
+
+case "${1:-}" in
+  run) run ;;
+  open) shift; open_bundle "$@" ;;
+  trust-new-key) trust_new_key ;;
+  install) install_self ;;
+  *) awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "$0"; exit 2 ;;
+esac

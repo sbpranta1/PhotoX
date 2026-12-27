@@ -1,0 +1,28 @@
+# Encrypted database volume, opened with the PhotoX unlock (deploy/host/photox-disk).
+# Enabled by `sudo photox-disk setup`, which adds to .env:
+#   COMPOSE_FILE=docker-compose.yml:deploy/compose.encrypted-db.yml
+#   PHOTOX_DISK_SOCKET=/run/photox-disk/photox.sock
+# Needs Docker Compose 2.24 or newer (for !override).
+services:
+  db:
+    # Not started by `docker compose up`: the helper starts it once the volume is open.
+    profiles: [encrypted-db]
+    volumes: !override
+      # create_host_path: false means PostgreSQL can't start on the empty folder of a closed volume
+      # (which would otherwise quietly create a brand-new, empty database).
+      - type: bind
+        source: ${PHOTOX_ROOT:-/srv/photox}/postgres-crypt/pgdata
+        target: /var/lib/postgresql/data
+        bind:
+          create_host_path: false
+  photox:
+    # On stop PhotoX locks itself, which stops the database and closes the volume: give that time.
+    stop_grace_period: 45s
+    depends_on: !override
+      clamav:
+        condition: service_started
+        required: false
+    environment:
+      PHOTOX_DISK_SOCKET: /run/photox-disk/photox.sock
+    volumes:
+      - /run/photox-disk:/run/photox-disk

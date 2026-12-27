@@ -1,0 +1,332 @@
+{
+ "version": 1,
+ "effective": "2026-12-27",
+ "publisher": {
+  "name": "the PhotoX developer",
+  "contact": ""
+ },
+ "docs": {
+  "privacy": {
+   "title": "Privacy Policy",
+   "summary": [
+    "Your photos and account live on a PhotoX server run by {{operator}}, not by the app developer.",
+    "The PhotoX app and software contain no ads, no analytics, no tracking and no data sale.",
+    "Photos and videos are encrypted on the server's disk (AES-256-GCM).",
+    "You can download your photos at any time and delete your account from Settings."
+   ],
+   "sections": [
+    {
+     "id": "who",
+     "heading": "Who is responsible for your data",
+     "blocks": [
+      {
+       "p": "PhotoX is self-hosted photo and video storage. Each PhotoX server is installed and run by a person or family for themselves and the people they invite. In this policy, the \"operator\" means the person who runs the PhotoX server you sign in to; for this server, that is {{operator}}. The operator decides who gets an account and how the server is set up, and is responsible for the data stored on it."
+      },
+      {
+       "p": "The PhotoX app and server software are published by {{publisher}} (\"we\"). We do not run your server, and we do not receive your photos, your account details or information about how you use PhotoX. Nothing in the app or the server software sends data to us."
+      }
+     ]
+    },
+    {
+     "id": "collect",
+     "heading": "What is stored and why",
+     "blocks": [
+      {
+       "p": "Everything below is stored only on the operator's PhotoX server, and only so that PhotoX can work for you."
+      },
+      {
+       "ul": [
+        "Account details: your name, email address and role. Your password is stored only as an Argon2id hash, never in readable form. If you use them, the server also keeps your Google account identifier (for Sign in with Google), passkey public keys, two-step verification settings and recovery codes.",
+        "Photos and videos you upload or import (including imports from Google Takeout or Apple's data copy), together with the information inside the files: date and time, camera model, and the GPS location if your camera recorded one.",
+        "What you create: albums, titles, descriptions, comments, favourites, edits, hidden or locked items, shared links and partner (Duo) sharing.",
+        "Information the server works out from your photos, on the server itself: thumbnails and converted videos, place names (looked up in an offline place list, not an online service), similarity fingerprints used to find duplicates and build Memories and, only if the operator turns on People, face data (described below).",
+        "Security records: sign-in sessions (device or browser type, IP address and times) and an activity log of sign-ins and security changes, including IP addresses. These are used to keep your account safe and to investigate misuse."
+       ]
+      }
+     ]
+    },
+    {
+     "id": "faces",
+     "heading": "Face grouping (People)",
+     "blocks": [
+      {
+       "p": "People is off unless the operator turns it on. When it is on, the server looks for faces in your photos and computes a numeric signature for each face so that photos of the same person can be grouped. You can name, merge, hide or remove these groups. This happens entirely on the operator's server using open-source models. Face data is stored encrypted, is only visible to you, is never used for advertising, is never sold, and is never sent to us or to any other company. The operator can delete all face data at any time, which also happens when People is turned off and the data is deleted, or when you delete your account. Photos in your Locked folder are never scanned."
+      }
+     ]
+    },
+    {
+     "id": "device",
+     "heading": "What the mobile app keeps on your device",
+     "blocks": [
+      {
+       "ul": [
+        "The address of your PhotoX server, your sign-in token (in the phone's secure storage: Keychain on iOS, Keystore on Android) and your app preferences.",
+        "If you turn on app lock, the app asks your phone to confirm it is you with Face ID, Touch ID, a fingerprint or your device passcode. The check is done by the phone's operating system; the app only learns whether it succeeded. Your biometric data never leaves the phone and is never available to PhotoX.",
+        "Photos or files are only read when you choose them to upload or import."
+       ]
+      },
+      {
+       "p": "The app asks for network access to reach your server and for biometric access if you turn on app lock. It does not use your contacts, microphone or advertising identifier, and it does not track you across other apps or websites."
+      }
+     ]
+    },
+    {
+     "id": "use",
+     "heading": "How the data is used",
+     "blocks": [
+      {
+       "p": "Data is used only to provide PhotoX to you: to store, show, search, organise, edit and share your photos and videos as you ask; to keep your account secure; and to let the operator run, troubleshoot and back up the server. It is not used for advertising, profiling or training AI models, and it is not sold or rented to anyone."
+      }
+     ]
+    },
+    {
+     "id": "share",
+     "heading": "When data leaves the server",
+     "blocks": [
+      {
+       "p": "Your data is only shared in these cases:"
+      },
+      {
+       "ul": [
+        "With people you choose: albums you share, partner (Duo) sharing, and public links. Anyone who has a public link can view what it contains until it expires or you remove it.",
+        "Maps: when you open a map, your device loads map images from the map provider the operator has chosen, OpenStreetMap by default, or Google Maps. That provider receives your IP address and the area of the map you are viewing, under its own privacy policy. Photo locations are not sent to it.",
+        "Sign in with Google, if the operator turns it on and you use it: Google learns that you signed in to this PhotoX server.",
+        "Services the operator uses to run the server, such as a secure tunnel for remote access (for example Cloudflare) or an off-site backup store (for example Amazon S3). Backups are encrypted before they leave the server.",
+        "When the law requires it, the operator may have to disclose data, for example in response to a valid court order."
+       ]
+      },
+      {
+       "p": "The server also downloads public files it needs, such as the place name list and, if People is on, the face models. No personal data is sent when it does this."
+      }
+     ]
+    },
+    {
+     "id": "security",
+     "heading": "How the data is protected",
+     "blocks": [
+      {
+       "ul": [
+        "Photos, videos, thumbnails and database backups are encrypted on disk with AES-256-GCM. The key only exists in the server's memory after the operator types the passphrase, so a stolen or copied drive reveals nothing. The operator can also encrypt the database volume.",
+        "Connections between your device and the server are protected with HTTPS when the operator sets up remote access.",
+        "Two-step verification, passkeys, sign-in rate limits, a virus scan of uploads (when the operator turns it on), a Locked folder for sensitive items, and an app lock in the mobile app."
+       ]
+      },
+      {
+       "p": "No system can be perfectly secure. The operator is responsible for keeping the server updated and the passphrase safe."
+      }
+     ]
+    },
+    {
+     "id": "retention",
+     "heading": "How long data is kept and how to delete it",
+     "blocks": [
+      {
+       "ul": [
+        "Your photos, videos and albums are kept until you delete them. Deleted items go to Trash and are removed for good after the number of days the operator sets (30 by default), or sooner if you empty Trash.",
+        "The security activity log is kept for 365 days. Sign-in sessions end when you sign out or after a period without use (90 days by default).",
+        "Encrypted backups made by the operator may keep deleted items until those backups are rotated out on the operator's schedule.",
+        "Delete your account: open Settings, then Account, then Delete account, in the app or on the web. This permanently deletes your account and all of your photos, videos, albums, shares and face data from the server. You can also ask the operator to do it. The owner account that runs the server is removed by uninstalling the server."
+       ]
+      }
+     ]
+    },
+    {
+     "id": "rights",
+     "heading": "Your choices and rights",
+     "blocks": [
+      {
+       "p": "You can view, download, correct and delete your data in PhotoX at any time: download originals, one by one or as a ZIP, change your name (ask the operator to change your email), and delete items or your whole account. Depending on where you live (for example under the GDPR in Europe or the CCPA in California), you may also have the right to access, correct, delete or move your data and to object to some uses of it. The operator is the right person to contact for these requests. Contact: {{contact}}."
+      }
+     ]
+    },
+    {
+     "id": "children",
+     "heading": "Children",
+     "blocks": [
+      {
+       "p": "PhotoX is not directed at children under 13 (or the minimum age in your country). A parent or guardian may create and supervise an account for their child on a server they run or trust, and is then responsible for that account. We do not knowingly receive any information from children."
+      }
+     ]
+    },
+    {
+     "id": "where",
+     "heading": "Where data is stored",
+     "blocks": [
+      {
+       "p": "Your data is stored where the operator keeps the PhotoX server, usually in their home, and in any backup location they choose. It is not transferred to us."
+      }
+     ]
+    },
+    {
+     "id": "changes",
+     "heading": "Changes to this policy",
+     "blocks": [
+      {
+       "p": "If this policy changes, the new version will be shown in PhotoX with a new effective date. For significant changes you will be told in the app before they apply."
+      }
+     ]
+    },
+    {
+     "id": "contact",
+     "heading": "Contact",
+     "blocks": [
+      {
+       "p": "For questions about your account or the data on this server, contact the operator ({{operator}}). Contact: {{contact}}."
+      },
+      {
+       "p": "For questions about the PhotoX app or software itself, contact {{publisher}}. Contact: {{publisherContact}}."
+      }
+     ]
+    }
+   ]
+  },
+  "terms": {
+   "title": "Terms of Service",
+   "summary": [
+    "PhotoX is provided by the person who runs your server, for you and the people they invite.",
+    "You keep all rights to your photos and videos.",
+    "Do not upload illegal content or share photos of people who would not want them shared.",
+    "Keep your own copies of important photos; no storage is guaranteed."
+   ],
+   "sections": [
+    {
+     "id": "agree",
+     "heading": "Agreement",
+     "blocks": [
+      {
+       "p": "These terms apply to your use of the PhotoX app, website and the PhotoX server you sign in to. By creating an account, signing in or continuing to use PhotoX, you agree to these terms and to the Privacy Policy. If you do not agree, do not use PhotoX."
+      }
+     ]
+    },
+    {
+     "id": "service",
+     "heading": "The service",
+     "blocks": [
+      {
+       "p": "PhotoX is self-hosted software. The PhotoX server you use is run by {{operator}} (the \"operator\") for themselves and the people they invite. The app and software are published by {{publisher}}, who does not run your server and has no access to your account or content. Features depend on how the operator sets up the server and can change when the software is updated."
+      }
+     ]
+    },
+    {
+     "id": "account",
+     "heading": "Your account",
+     "blocks": [
+      {
+       "ul": [
+        "Accounts are by invitation. Give accurate details and keep your password, passkeys and recovery codes safe.",
+        "You are responsible for what happens under your account. Tell the operator at once if you think someone else has used it.",
+        "You must be old enough to agree to these terms where you live, or have a parent or guardian set up and supervise your account."
+       ]
+      }
+     ]
+    },
+    {
+     "id": "content",
+     "heading": "Your content",
+     "blocks": [
+      {
+       "p": "You keep all ownership of the photos, videos and other content you add. You allow the operator's PhotoX server to store, copy, process (for example to make thumbnails, read dates and locations, or group faces if People is on), display and share your content only as needed to provide PhotoX to you and as you direct. This permission ends when you delete the content or your account, apart from encrypted backups until they are rotated out."
+      }
+     ]
+    },
+    {
+     "id": "rules",
+     "heading": "Acceptable use",
+     "blocks": [
+      {
+       "p": "You agree not to:"
+      },
+      {
+       "ul": [
+        "upload, store or share anything illegal, including child sexual abuse material, which will be removed and reported to the authorities;",
+        "upload content you do not have the right to use, or that infringes someone else's copyright or privacy;",
+        "use PhotoX to harass, threaten, exploit or harm anyone;",
+        "share photos of other people, or name them in People, when they have asked you not to or would reasonably object;",
+        "upload malware, try to get into accounts or data that are not yours, probe or overload the server, or get around its security; or",
+        "use PhotoX for commercial hosting for people outside the operator's invitation."
+       ]
+      },
+      {
+       "p": "To report content or behaviour that breaks these rules, tell the operator. Contact: {{contact}}."
+      }
+     ]
+    },
+    {
+     "id": "sharing",
+     "heading": "Sharing",
+     "blocks": [
+      {
+       "p": "When you share an album, pair with a partner or create a public link, the people you share with can see that content, and anyone who has a public link can open it until it expires or you remove it. Others may save copies of what you share with them; you are responsible for what you choose to share."
+      }
+     ]
+    },
+    {
+     "id": "operator",
+     "heading": "The operator's role",
+     "blocks": [
+      {
+       "p": "The operator controls the server. They may set limits, change settings, suspend or remove accounts that break these terms, remove content that breaks the law or these terms, and stop running the server. If they plan to shut the server down they should give you reasonable notice so you can download your content."
+      }
+     ]
+    },
+    {
+     "id": "backups",
+     "heading": "Availability and backups",
+     "blocks": [
+      {
+       "p": "PhotoX is run on private hardware and may be unavailable at times. The operator and the publisher do not guarantee that the service will always be available or that content can never be lost. Keep your own copies of anything important; you can download your originals at any time."
+      }
+     ]
+    },
+    {
+     "id": "ending",
+     "heading": "Ending your use",
+     "blocks": [
+      {
+       "p": "You can stop using PhotoX at any time and delete your account in Settings, which permanently deletes your content from the server. The operator can end your access if you break these terms or if the server stops running."
+      }
+     ]
+    },
+    {
+     "id": "disclaimer",
+     "heading": "Disclaimer and limitation of liability",
+     "blocks": [
+      {
+       "p": "PhotoX is free software provided \"as is\" and \"as available\", without warranties of any kind, to the extent the law allows. To the extent the law allows, neither the operator nor the publisher is liable for indirect or consequential losses, or for loss of data, arising from your use of PhotoX. Nothing in these terms limits rights you have under consumer law that cannot be excluded."
+      }
+     ]
+    },
+    {
+     "id": "stores",
+     "heading": "App Store and Google Play",
+     "blocks": [
+      {
+       "p": "If you got the app from Apple's App Store or Google Play, these terms are between you and the publisher and the operator, not Apple or Google. Apple and Google are not responsible for the app or its content, and have no obligation to provide maintenance or support for it. If the app fails to meet any applicable warranty, you may notify Apple and Apple may refund the purchase price, if any; Apple has no other warranty obligation. Apple is not responsible for any claims relating to the app, including product liability, legal or regulatory compliance, consumer protection or intellectual property claims. You confirm that you are not in a country under a US government embargo or on a US government list of prohibited or restricted parties. You must also follow the store's own terms. Apple and its subsidiaries are third-party beneficiaries of these terms and may enforce them against you."
+      }
+     ]
+    },
+    {
+     "id": "law",
+     "heading": "Changes and governing law",
+     "blocks": [
+      {
+       "p": "These terms may be updated; the new version will be shown in PhotoX with a new effective date, and continuing to use PhotoX after that means you accept it. These terms are governed by the laws of the place where the operator lives, without affecting any consumer protection rights you have where you live."
+      }
+     ]
+    },
+    {
+     "id": "contact",
+     "heading": "Contact",
+     "blocks": [
+      {
+       "p": "Questions about your account or this server: the operator ({{operator}}). Contact: {{contact}}."
+      },
+      {
+       "p": "Questions about the PhotoX app or software: {{publisher}}. Contact: {{publisherContact}}."
+      }
+     ]
+    }
+   ]
+  }
+ }
+}

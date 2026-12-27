@@ -1,0 +1,145 @@
+# PhotoX on a home server.  Easiest:  sudo bash install.sh  (asks everything and writes .env).
+# By hand:  cp .env.example .env  (edit it)  then  docker compose --profile tunnel up -d
+# Nothing listens on your network by default: the internet reaches PhotoX only through the outbound
+# Cloudflare tunnel, and the plain port below is bound to 127.0.0.1 (this machine only).
+# install.sh puts COMPOSE_PROFILES (tunnel / https) and COMPOSE_FILE (the deploy/compose.*.yml extras for no GPU,
+# no virus scanner, encrypted database) in .env, so a plain  docker compose up -d  starts the right services.
+name: photox
+
+services:
+  db:
+    # PostgreSQL 17 with pgvector preinstalled (used later for AI search / faces).
+    image: pgvector/pgvector:pg17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: photox
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
+      POSTGRES_DB: photox
+    volumes:
+      - ${PHOTOX_ROOT:-/srv/photox}/postgres:/var/lib/postgresql/data
+    shm_size: 256mb
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U photox -d photox"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  photox:
+    build: .
+    image: photox:latest
+    restart: unless-stopped
+    depends_on:
+      db: { condition: service_healthy }
+      # Not "healthy": ClamAV needs a few minutes to load its signatures and PhotoX should not wait for it.
+      # required: false, so deploy/compose.no-clamav.yml can switch the scanner off on small machines.
+      clamav: { condition: service_started, required: false }
+    environment:
+      DATABASE_URL: postgres://photox:${DB_PASSWORD}@db:5432/photox
+      # Only needed once when upgrading from v0.4 or older (to re-encrypt old secrets with the vault).
+      APP_SECRET: ${APP_SECRET:-}
+      # Inside the container PhotoX must listen on all interfaces; what is reachable from outside is
+      # decided by "ports" below and by the tunnel.
+      HOST: 0.0.0.0
+      CLAMAV_HOST: clamav
+      CLAMAV_PORT: "3310"
+      # true when the Cloudflare tunnel is used: the real visitor IP comes from CF-Connecting-IP
+      # (needed for the sign-in and unlock rate limits). Only believed when the connection comes from
+      # the cloudflared container, so nobody else can fake their address.
+      TRUST_CLOUDFLARE: ${TRUST_CLOUDFLARE:-true}
+      TRUSTED_PROXIES: cloudflared
+      TZ: ${TZ:-UTC}
+      # First storage location. The same path is used inside and outside the container,
+      # so paths shown in the admin panel are real paths on your server.
+      PHOTOX_LIBRARY_DIR: ${PHOTOX_ROOT:-/srv/photox}/library
+      WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-2}
+      # A browser-friendly copy of a video is encoded into RAM (the tmpfs below) and encrypted right
+      # after, so no plain video ever touches the disk. See PHOTOX_TMPFS_SIZE.
+      PHOTOX_TMP_DIR: /tmp/photox
+      # Photos bigger than this (MB) are stored but get no thumbnail, so one giant file cannot use up all RAM.
+      PHOTOX_MAX_DECODE_MB: ${PHOTOX_MAX_DECODE_MB:-1024}
+      # Set to true in .env only when all traffic goes through Caddy (otherwise clients could spoof their IP).
+      TRUST_PROXY: ${TRUST_PROXY:-false}
+    volumes:
+      - ${PHOTOX_ROOT:-/srv/photox}/data:/data
+      - ${PHOTOX_ROOT:-/srv/photox}/library:${PHOTOX_ROOT:-/srv/photox}/library
+      # Drives you mount on the host under /mnt or /media show up in
+      # Admin > Storage (new library locations) and Admin > Backup (external drive target).
+      - /mnt:/mnt:rslave
+      - /media:/media:rslave
+      # Optional: import a Google Takeout / iCloud export already on the server instead of uploading it
+      # through the browser. Put the parts in <this folder>/<your user id>/ and switch folder imports on in
+      # Admin > General. Read-only: PhotoX never writes to or deletes from it.
+      #   - ${PHOTOX_ROOT:-/srv/photox}/import:/data/import:ro
+      # Optional: SSH key (and known_hosts) for SFTP backups, owned by 1000:1000.
+      #   - ${PHOTOX_ROOT:-/srv/photox}/ssh:/home/photox/.ssh:ro
+    # GPU for hardware video transcoding (Admin > Video & GPU). Passes the render
+    # devices (e.g. /dev/dri/renderD128 on a Ryzen 5 3400G) into the container and adds
+    # the host's render/video group IDs so ffmpeg may open them. Find the IDs with
+    #   getent group render video
+    # and put them in .env. No GPU? Delete the devices and group_add lines, otherwise
+    # "docker compose up" fails because /dev/dri does not exist.
+    devices:
+      - /dev/dri:/dev/dri
+    group_add:
+      - "${RENDER_GID:-105}"
+      - "${VIDEO_GID:-44}"
+    # Hardening: runs as user 1000 (not root) with no extra kernel privileges, read-only system files,
+    # no privilege escalation. Writable: /data, the library, backup drives, and a RAM-only /tmp.
+    # The host folders must belong to 1000:1000 (README step "Folders").
+    read_only: true
+    tmpfs:
+      # RAM is only used while a video is being converted. The converted copy of your largest video
+      # must fit (a 5 GB 4K clip usually becomes 0.5-2 GB at 1080p). 4g suits a 16 GB machine.
+      - /tmp:size=${PHOTOX_TMPFS_SIZE:-4g},mode=1777,noexec,nosuid,nodev
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    # No core dumps: a crash dump of the unlocked server would contain the key.
+    ulimits:
+      core: 0
+    expose: ["3000"]
+    ports:
+      # Plain HTTP on this machine only (for "ssh -L 2283:localhost:2283 server" if the tunnel is down).
+      # For LAN access set PHOTOX_BIND in .env to the server's LAN address, e.g. 192.168.1.50 (then anyone on
+      # your Wi-Fi can reach it). Docker bypasses ufw for published ports, so this line is the real firewall.
+      - "${PHOTOX_BIND:-127.0.0.1}:${PHOTOX_HTTP_PORT:-2283}:3000"
+
+  # Virus scanner (free, open source). Updates its signatures by itself several times a day.
+  # Needs about 1.5 GB of RAM. Status and settings: Admin > Encryption & scanning.
+  clamav:
+    image: clamav/clamav:stable
+    restart: unless-stopped
+    volumes:
+      - ${PHOTOX_ROOT:-/srv/photox}/clamav:/var/lib/clamav
+      - ./deploy/clamd.conf:/etc/clamav/clamd.conf:ro
+    security_opt: ["no-new-privileges:true"]
+    # No ports: only PhotoX talks to it, over the private Docker network.
+
+  # Cloudflare Tunnel: an outbound connection to Cloudflare, so no router port is opened.
+  # Create the tunnel in the Cloudflare dashboard (Zero Trust > Networks > Tunnels), add a public
+  # hostname pointing to  http://photox:3000  and put the token in .env. Start with --profile tunnel.
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    profiles: ["tunnel"]
+    restart: unless-stopped
+    depends_on: [photox]
+    command: tunnel --no-autoupdate run
+    environment:
+      # Empty = cloudflared stops with "token missing". Not required here, so installs without the tunnel
+      # don't need a dummy value.
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:-}
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+
+  # Alternative to the tunnel: HTTPS reverse proxy with your own domain (needs ports 80/443 open).
+  # Start it with:  docker compose --profile https up -d
+  caddy:
+    image: caddy:2
+    profiles: ["https"]
+    restart: unless-stopped
+    depends_on: [photox]
+    environment:
+      PHOTOX_DOMAIN: ${PHOTOX_DOMAIN:-}
+    ports: ["80:80", "443:443", "443:443/udp"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ${PHOTOX_ROOT:-/srv/photox}/caddy:/data

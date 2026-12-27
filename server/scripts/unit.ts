@@ -1,0 +1,326 @@
+// Unit tests for pure Phase 2 logic. Run: bun scripts/unit.ts
+process.env.PHOTOX_DATA_DIR ??= `${process.env.TEMP ?? '/tmp'}/photox-unit`
+import sharp from 'sharp'
+import yazl from 'yazl'
+import { defaultSettings, type TranscodeSettings } from '../src/lib/settings'
+import { buildTranscodeArgs, encodePlans, parseBitrate, targetSize, transcodeReason, type VideoProbe } from '../src/media/video'
+import { PLACE_INDEX_VERSION, parseIndex, lookup, unzipEntry } from '../src/media/geocode'
+import { retryDue } from '../src/jobs/scheduler'
+import { dHash } from '../src/media/process'
+import { groupSimilar, hamming } from '../src/media/similar'
+import { findTrips, haversineKm, type TripPhoto } from '../src/media/trips'
+import { EditsSchema, editedSize, isIdentity } from '../src/media/edits'
+import { appleContentId } from '../src/media/makernote'
+import { isLivePair, isMotionHalf, isStillHalf, namesAndTimeMatch, stem, type Half } from '../src/media/live'
+import { claimAppCode, PKCE, s256 } from '../src/lib/appauth'
+
+let pass = 0, failN = 0
+const t = (name: string, ok: boolean, info?: unknown) => {
+  if (ok) pass++; else failN++
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${!ok && info !== undefined ? `  -> ${typeof info === 'string' ? info : JSON.stringify(info)}` : ''}`)
+}
+const S = (o: Partial<TranscodeSettings> = {}): TranscodeSettings => ({ ...defaultSettings.transcode, ...o })
+const P = (o: Partial<VideoProbe> & { v?: Partial<NonNullable<VideoProbe['video']>> } = {}): VideoProbe => ({
+  format: 'mov,mp4,m4a,3gp,3g2,mj2', durationSec: 10, bitRate: 8e6, audio: { codec: 'aac', channels: 2, bitRate: 128e3 }, ...o,
+  video: { codec: 'h264', pixFmt: 'yuv420p', width: 1920, height: 1080, rotation: 0, bitRate: 7e6, fps: 30, ...(o.v ?? {}) },
+})
+const has = (args: string[], ...seq: string[]) => args.some((_, i) => seq.every((s, j) => args[i + j] === s))
+const vfOf = (args: string[]) => args[args.indexOf('-vf') + 1]
+
+// --- transcodeReason
+t('h264 1080p mp4 plays as-is', transcodeReason(P(), S()) === null)
+t('iPhone HEVC needs transcode', /hevc/.test(transcodeReason(P({ v: { codec: 'hevc' } }), S()) ?? ''))
+t('4K is shrunk under optimal', /1080/.test(transcodeReason(P({ v: { width: 3840, height: 2160 } }), S()) ?? ''))
+t('4K kept under required', transcodeReason(P({ v: { width: 3840, height: 2160 } }), S({ policy: 'required' })) === null)
+t('AVI container flagged', /container/.test(transcodeReason(P({ format: 'avi' }), S()) ?? ''))
+t('10-bit h264 flagged', /pixel/.test(transcodeReason(P({ v: { pixFmt: 'yuv420p10le' } }), S()) ?? ''))
+t('pcm audio flagged', /audio/.test(transcodeReason(P({ audio: { codec: 'pcm_s16le', channels: 2, bitRate: 0 } }), S()) ?? ''))
+t('policy all', transcodeReason(P(), S({ policy: 'all' })) !== null)
+t('policy disabled', transcodeReason(P({ v: { codec: 'hevc' } }), S({ policy: 'disabled' })) === null)
+t('bitrate cap', /bitrate/.test(transcodeReason(P({ bitRate: 40e6 }), S({ maxBitrate: '8M' })) ?? ''))
+
+// --- sizing
+t('parseBitrate 8M', parseBitrate('8M') === 8e6)
+t('parseBitrate 4000k', parseBitrate('4000k') === 4e6)
+t('parseBitrate empty', parseBitrate('') === 0)
+t('targetSize 4K->1080', JSON.stringify(targetSize(3840, 2160, '1080')) === '{"width":1920,"height":1080}')
+t('targetSize portrait', JSON.stringify(targetSize(2160, 3840, '720')) === '{"width":720,"height":1280}')
+t('targetSize never upscales', JSON.stringify(targetSize(640, 480, '1080')) === '{"width":640,"height":480}')
+t('targetSize even', targetSize(1001, 563, '480').width % 2 === 0)
+
+// --- VAAPI (Ryzen 5 3400G)
+const base = { input: 'in.mov', output: 'out.mp4' }
+const vaGpu = buildTranscodeArgs({ ...base, probe: P({ v: { codec: 'hevc', width: 3840, height: 2160 } }), settings: S({ accel: 'vaapi' }), accel: 'vaapi', hwDecode: true })
+t('vaapi init device', has(vaGpu, '-init_hw_device', 'vaapi=va:/dev/dri/renderD128'))
+t('vaapi hw decode flags', has(vaGpu, '-hwaccel', 'vaapi', '-hwaccel_device', 'va', '-hwaccel_output_format', 'vaapi'))
+t('vaapi scale on GPU', vfOf(vaGpu) === 'scale_vaapi=w=1920:h=1080:format=nv12', vfOf(vaGpu))
+t('vaapi encoder h264_vaapi', has(vaGpu, '-c:v', 'h264_vaapi'))
+t('vaapi CQP quality', has(vaGpu, '-rc_mode', 'CQP', '-qp', '23'))
+t('hwaccel before -i', vaGpu.indexOf('-hwaccel') < vaGpu.indexOf('-i'))
+t('aac copied', has(vaGpu, '-c:a', 'copy'))
+t('faststart + avc1', has(vaGpu, '-movflags', '+faststart') && has(vaGpu, '-tag:v', 'avc1'))
+const vaRot = buildTranscodeArgs({ ...base, probe: P({ v: { codec: 'hevc', width: 3840, height: 2160, rotation: 90 } }), settings: S({ accel: 'vaapi' }), accel: 'vaapi', hwDecode: true })
+t('rotated video decodes on CPU then hwupload', !vaRot.includes('-hwaccel') && /format=nv12,hwupload$/.test(vfOf(vaRot)), vfOf(vaRot))
+t('rotated output is portrait', /scale=1080:1920/.test(vfOf(vaRot)), vfOf(vaRot))
+const vaHdr = buildTranscodeArgs({ ...base, probe: P({ v: { codec: 'hevc', pixFmt: 'yuv420p10le', transfer: 'arib-std-b67' } }), settings: S({ accel: 'vaapi' }), accel: 'vaapi', hwDecode: true })
+t('HDR tonemapped with zscale', /tonemap=tonemap=hable/.test(vfOf(vaHdr)) && !vaHdr.includes('-hwaccel'))
+const vaHevc = buildTranscodeArgs({ ...base, probe: P(), settings: S({ accel: 'vaapi', videoCodec: 'hevc', maxBitrate: '6M', device: '/dev/dri/renderD129' }), accel: 'vaapi', hwDecode: false })
+t('vaapi hevc + hvc1', has(vaHevc, '-c:v', 'hevc_vaapi') && has(vaHevc, '-tag:v', 'hvc1'))
+t('vaapi VBR when capped', has(vaHevc, '-rc_mode', 'VBR'))
+t('custom render node', has(vaHevc, '-init_hw_device', 'vaapi=va:/dev/dri/renderD129'))
+
+// --- other backends
+const nv = buildTranscodeArgs({ ...base, probe: P({ v: { width: 3840, height: 2160 } }), settings: S({ accel: 'nvenc', device: '0' }), accel: 'nvenc', hwDecode: true })
+t('nvenc cuda decode + scale_cuda', has(nv, '-hwaccel', 'cuda') && vfOf(nv).startsWith('scale_cuda') && has(nv, '-c:v', 'h264_nvenc'))
+const qsv = buildTranscodeArgs({ ...base, probe: P(), settings: S({ accel: 'qsv' }), accel: 'qsv', hwDecode: true })
+t('qsv derived from vaapi', has(qsv, '-init_hw_device', 'qsv=hw@va') && has(qsv, '-c:v', 'h264_qsv'))
+const sw = buildTranscodeArgs({ ...base, probe: P({ audio: { codec: 'pcm_s16le', channels: 2, bitRate: 0 } }), settings: S({ threads: 4 }), accel: 'none', hwDecode: false })
+t('software libx264 crf', has(sw, '-c:v', 'libx264') && has(sw, '-crf', '23') && has(sw, '-threads', '4'))
+t('pcm -> aac', has(sw, '-c:a', 'aac', '-b:a', '128k'))
+
+// --- plans
+const plans = encodePlans({ ...base, probe: P(), settings: S({ accel: 'vaapi' }) })
+t('plans: GPU, hybrid, CPU', plans.map((p) => p.label).join(' | ') === 'vaapi (GPU decode + encode) | vaapi (CPU decode, GPU encode) | software (CPU)', plans.map((p) => p.label))
+t('plans: no fallback', encodePlans({ ...base, probe: P(), settings: S({ accel: 'vaapi', fallbackToSoftware: false }) }).every((p) => p.accel === 'vaapi'))
+t('plans: software only', encodePlans({ ...base, probe: P(), settings: S() }).length === 1)
+
+// --- similarity
+t('hamming 0', hamming(0xffffffff, 0, 0xffffffff, 0) === 0)
+t('hamming 64', hamming(0xffffffff, 0xffffffff, 0, 0) === 64)
+const groups = groupSimilar(['ffff0000ffff0000', 'ffff0000ffff0001', 'ffff0000ffff0003', '0123456789abcdef', '0123456789abcdee', 'deadbeefdeadbeef'], 5)
+t('groupSimilar', JSON.stringify(groups.map((g) => g.sort()).sort()) === '[[0,1,2],[3,4]]', groups)
+// Random hashes: brute force must match the bucketed version.
+const rnd = Array.from({ length: 400 }, () => Array.from({ length: 16 }, () => '0123456789abcdef'[Math.floor(Math.random() * 16)]).join(''))
+for (let i = 0; i < 100; i++) { const h = rnd[i]!; const bit = Math.floor(Math.random() * 16); rnd.push(h.slice(0, bit) + ((parseInt(h[bit]!, 16) ^ 1).toString(16)) + h.slice(bit + 1)) }
+const bf = new Set<string>()
+for (let i = 0; i < rnd.length; i++) for (let j = i + 1; j < rnd.length; j++) {
+  const d = hamming(parseInt(rnd[i]!.slice(0, 8), 16), parseInt(rnd[i]!.slice(8), 16), parseInt(rnd[j]!.slice(0, 8), 16), parseInt(rnd[j]!.slice(8), 16))
+  if (d <= 6) { bf.add(`${i}`); bf.add(`${j}`) }
+}
+const gs = new Set(groupSimilar(rnd, 6).flat().map(String))
+t('bucketed grouping finds every close pair', [...bf].every((x) => gs.has(x)), { brute: bf.size, bucketed: gs.size })
+
+// --- dHash
+const grad = (w: number, h: number, flip = false) => {
+  const buf = Buffer.alloc(w * h * 3)
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const v = Math.round(((flip ? w - x : x) / w) * 200 + Math.sin(y / 9) * 40 + 20)
+    buf.fill(v, (y * w + x) * 3, (y * w + x) * 3 + 3)
+  }
+  return sharp(buf, { raw: { width: w, height: h, channels: 3 } })
+}
+const h1 = await dHash(grad(800, 600))
+const h2 = await dHash(sharp(await grad(800, 600).jpeg({ quality: 40 }).toBuffer()).resize(320))
+const h3 = await dHash(grad(800, 600, true))
+const dist = (a: string, b: string) => hamming(parseInt(a.slice(0, 8), 16), parseInt(a.slice(8), 16), parseInt(b.slice(0, 8), 16), parseInt(b.slice(8), 16))
+t('dHash is 16 hex', /^[0-9a-f]{16}$/.test(h1), h1)
+t('dHash resized+recompressed copy is close', dist(h1, h2) <= 5, dist(h1, h2))
+t('dHash mirrored image is far', dist(h1, h3) > 20, dist(h1, h3))
+
+// --- geocoding
+const cities = [
+  ['5506956', 'Las Vegas', 'Las Vegas', '', '36.17497', '-115.13722', 'P', 'PPLA2', 'US', '', 'NV'],
+  ['5511077', 'Reno', 'Reno', '', '39.52963', '-119.8138', 'P', 'PPLA2', 'US', '', 'NV'],
+  ['1275004', 'Kolkata', 'Kolkata', '', '22.56263', '88.36304', 'P', 'PPLA', 'IN', '', '28'],
+  ['2643743', 'London', 'London', '', '51.50853', '-0.12574', 'P', 'PPLC', 'GB', '', 'ENG'],
+].map((r) => r.join('\t')).join('\n')
+const ix = parseIndex('cities1000', cities, 'US.NV\tNevada\tNevada\t5509151\nIN.28\tWest Bengal\tWest Bengal\t1252881', '#ISO\nUS\tUSA\t840\tUS\tUnited States\nIN\tIND\t356\tIN\tIndia\nGB\tGBR\t826\tUK\tUnited Kingdom')
+const reno = lookup(ix, 39.5, -119.78)
+t('lookup Reno', reno?.city === 'Reno' && reno.state === 'Nevada' && reno.country === 'United States', reno)
+t('lookup Kolkata', lookup(ix, 22.6, 88.4)?.state === 'West Bengal')
+t('lookup crosses 0 longitude', lookup(ix, 51.5, 0.05)?.city === 'London')
+t('lookup open ocean = null', lookup(ix, 30, -40) === null)
+t('the index carries its parse version', ix.version === PLACE_INDEX_VERSION, ix.version)
+
+// Feature codes: a downtown photo must get the city, not the neighbourhood it stands in.
+const pt = parseIndex('cities1000', [
+  ['2267057', 'Lisbon', 'Lisbon', '', '38.71667', '-9.13333', 'P', 'PPLC', 'PT', '', '14'],
+  ['8014204', 'Intendente', 'Intendente', '', '38.72', '-9.14', 'P', 'PPLX', 'PT', '', '14'],
+  ['2735943', 'Porto', 'Porto', '', '41.14961', '-8.61099', 'P', 'PPLA', 'PT', '', '13'],
+  ['9999001', 'Castro Velho', 'Castro Velho', '', '41.1497', '-8.611', 'P', 'PPLH', 'PT', '', '13'],
+  ['9999002', 'Quinta Nova', 'Quinta Nova', '', '41.1498', '-8.6111', 'P', 'PPLQ', 'PT', '', '13'],
+  ['9999003', 'Sao Paulo', 'Sao Paulo', '', '41.1499', '-8.6112', 'P', 'PPLR', 'PT', '', '13'],
+  ['9999004', 'Casal da Serra', 'Casal da Serra', '', '39.5', '-8.0', 'P', 'PPLF', 'PT', '', '14'],
+].map((r) => r.join('\t')).join('\n'), '', '#ISO\nPT\tPRT\t620\tPT\tPortugal')
+const downtown = lookup(pt, 38.72, -9.14)
+t('a nearer city section loses to the city', downtown?.city === 'Lisbon' && downtown.country === 'Portugal', downtown)
+t('sections are not indexed at all', !pt.names.includes('Intendente'))
+t('historical, abandoned and religious places are dropped', !['Castro Velho', 'Quinta Nova', 'Sao Paulo'].some((n) => pt.names.includes(n)), pt.names)
+t('towns, seats and farm villages are kept', ['Lisbon', 'Porto', 'Casal da Serra'].every((n) => pt.names.includes(n)), pt.names)
+t('a photo in a dropped place still gets the real city', lookup(pt, 41.1498, -8.6111)?.city === 'Porto')
+
+// Population: GeoNames tags many neighbourhoods as plain towns, so the nearest name alone is too fine-grained.
+const pop = parseIndex('cities1000', [
+  ['1', 'Lisbon', 'Lisbon', '', '38.72509', '-9.1498', 'P', 'PPLC', 'PT', '', '14', '', '', '', '517802'],
+  ['2', 'Graça', 'Graca', '', '38.71758', '-9.12949', 'P', 'PPL', 'PT', '', '14', '', '', '', '13956'],
+  ['3', 'Sintra', 'Sintra', '', '38.79847', '-9.38803', 'P', 'PPLA3', 'PT', '', '14', '', '', '', '26568'],
+].map((r) => r.join('\t')).join('\n'), '', '#ISO\nPT\tPRT\t620\tPT\tPortugal')
+t('a nearer neighbourhood loses to the city it sits in', lookup(pop, 38.72, -9.14)?.city === 'Lisbon', lookup(pop, 38.72, -9.14))
+t('a town of its own keeps its name', lookup(pop, 38.7985, -9.388)?.city === 'Sintra', lookup(pop, 38.7985, -9.388))
+t('the distance is to the place that was picked', Math.round(lookup(pop, 38.72, -9.14)!.distanceKm) === 1, lookup(pop, 38.72, -9.14)?.distanceKm)
+
+// Region codes: a city district is swallowed by its city, a neighbouring town of its own is not.
+const row = (id: string, name: string, code: string, la: string, lo: string, cc: string, a1: string, a2: string, popn: string) =>
+  [id, name, name, '', la, lo, 'P', code, cc, '', a1, a2, '', '', popn].join('\t')
+const merge = parseIndex('cities1000', [
+  row('1', 'Lisbon', 'PPLC', '38.72509', '-9.1498', 'PT', '14', '1106', '517802'),
+  row('2', 'Areeiro', 'PPL', '38.741', '-9.138', 'PT', '14', '1106', '21160'),
+  row('3', 'Sintra', 'PPLA2', '38.79847', '-9.38803', 'PT', '14', '1111', '26193'),
+  row('4', 'Queluz', 'PPL', '38.7566', '-9.2545', 'PT', '14', '1111', '26248'),
+  row('5', 'Reno', 'PPLA2', '39.52963', '-119.8138', 'US', 'NV', '031', '255601'),
+  row('6', 'Verdi', 'PPL', '39.5177', '-120.1500', 'US', 'NV', '031', '1416'),
+  row('7', 'Paris', 'PPLC', '48.85341', '2.3488', 'FR', '11', '75', '2138551'),
+  row('8', '1er Arrondissement', 'PPL', '48.8626', '2.3362', 'FR', '11', '75', '16888'),
+  row('9', 'Hamlet', 'PPL', '48.8700', '2.3600', 'FR', '11', '', '4000'),
+  // Rows exactly as cities1000 has them: wards and arrondissements are cities in their own right.
+  row('10', 'Paris 18 Buttes-Montmartre', 'PPL', '48.8925', '2.3444', 'FR', '11', '75', '183127'),
+  row('11', 'Saint-Denis', 'PPLA3', '48.93564', '2.35387', 'FR', '11', '93', '96128'),
+  row('12', 'Tokyo', 'PPLC', '35.6895', '139.69171', 'JP', '40', '', '9733276'),
+  row('13', 'Nakano', 'PPLA2', '35.70449', '139.66946', 'JP', '40', '1855848', '344880'),
+  row('14', 'Yokohama', 'PPLA', '35.43333', '139.65', 'JP', '19', '1848350', '3777491'),
+  row('15', 'Kawasaki', 'PPLA2', '35.52056', '139.71722', 'JP', '19', '1859635', '1538262'),
+  row('16', 'New York City', 'PPL', '40.71427', '-74.00597', 'US', 'NY', '', '8804190'),
+  row('17', 'Brooklyn', 'PPLA2', '40.6501', '-73.94958', 'US', 'NY', '047', '2736074'),
+].map((l) => l).join('\n'), '', '#ISO\nPT\tPRT\t620\tPT\tPortugal\nUS\tUSA\t840\tUS\tUnited States\nFR\tFRA\t250\tFR\tFrance\nJP\tJPN\t392\tJP\tJapan')
+const at = (la: number, lo: number) => lookup(merge, la, lo)?.city
+t('a city parish is reported as the city', at(38.745, -9.135) === 'Lisbon', at(38.745, -9.135))
+t('a town in another municipality keeps its name', at(38.7566, -9.2545) === 'Queluz', at(38.7566, -9.2545))
+t('a municipality of its own keeps its name', at(38.7985, -9.388) === 'Sintra', at(38.7985, -9.388))
+t('a big city is never swallowed', at(39.5, -119.78) === 'Reno', at(39.5, -119.78))
+t('a village too far from the city keeps its name', at(39.5177, -120.15) === 'Verdi', at(39.5177, -120.15))
+t('an arrondissement is reported as Paris', at(48.8626, 2.3362) === 'Paris', at(48.8626, 2.3362))
+t('a missing admin2 falls back to admin1', at(48.87, 2.36) === 'Paris', at(48.87, 2.36))
+t('the distance follows the city that was reported', Math.round(lookup(merge, 38.741, -9.138)!.distanceKm) === 2, lookup(merge, 38.741, -9.138)?.distanceKm)
+// A ward of a capital is itself a city: only its size relative to the seat can tell it apart.
+t('a ward of the capital is reported as the capital', at(35.70449, 139.66946) === 'Tokyo', at(35.70449, 139.66946))
+t('the capital itself is untouched', at(35.6895, 139.69171) === 'Tokyo', at(35.6895, 139.69171))
+t('a city 12 km away in another prefecture stays itself', at(35.52056, 139.71722) === 'Kawasaki', at(35.52056, 139.71722))
+t('the seat of that other prefecture stays itself', at(35.43333, 139.65) === 'Yokohama', at(35.43333, 139.65))
+t('a numbered arrondissement is reported as the city', at(48.8925, 2.3444) === 'Paris', at(48.8925, 2.3444))
+t('a commune in another department stays itself', at(48.93564, 2.35387) === 'Saint-Denis', at(48.93564, 2.35387))
+t('a borough too big beside its city keeps its name', at(40.6501, -73.94958) === 'Brooklyn', at(40.6501, -73.94958))
+t('the largest PPLA2 of a region counts as its seat', merge.big[merge.names.indexOf('Reno')] === 1, merge.code[merge.names.indexOf('Reno')])
+
+// --- scheduler back-off for the once-off place-name jobs
+const boot = Date.now()
+t('a once-off job is due on a fresh boot', retryDue(0, boot))
+t('it is not retried on the next tick', !retryDue(boot, boot + 60_000))
+t('it is retried an hour later', retryDue(boot, boot + 3600_001))
+t('the interval is configurable', retryDue(0, 61_000, 60_000) && !retryDue(0, 59_000, 60_000))
+
+// --- unzip
+const zf = new yazl.ZipFile()
+zf.addBuffer(Buffer.from('a.txt contents'), 'a.txt', { compress: false })
+zf.addBuffer(Buffer.from(cities.repeat(20)), 'cities1000.txt', { compress: true })
+zf.end()
+const chunks: Buffer[] = []
+for await (const ch of zf.outputStream as any) chunks.push(ch)
+const zip = Buffer.concat(chunks)
+t('unzip stored entry', unzipEntry(zip, 'a.txt')?.toString() === 'a.txt contents')
+t('unzip deflated entry', unzipEntry(zip, 'cities1000.txt')?.toString() === cities.repeat(20))
+t('unzip missing entry', unzipEntry(zip, 'nope.txt') === null)
+
+// --- trips (Phase 4)
+let pid = 0
+const ph = (day: string, lat: number, lon: number, city: string | null = null, country: string | null = null, hour = 12): TripPhoto =>
+  ({ id: `p${pid++}`, takenAt: `${day} ${String(hour).padStart(2, '0')}:00:00`, lat, lon, city, country, isFavorite: false })
+const atHome = (day: string, h = 12) => ph(day, 39.53, -119.81, 'Reno', 'United States', h)
+const paris = (day: string, h = 12) => ph(day, 48.86, 2.35, 'Paris', 'France', h)
+t('haversine Reno-Paris about 8,660 km', Math.abs(haversineKm(39.53, -119.81, 48.86, 2.35) - 8665) < 30, haversineKm(39.53, -119.81, 48.86, 2.35))
+const tripLib = [atHome('2021-01-01'), atHome('2021-01-05'), atHome('2021-02-01'), atHome('2021-03-01'),
+  paris('2021-06-10', 9), paris('2021-06-10', 12), paris('2021-06-10', 15), paris('2021-06-11', 9), paris('2021-06-11', 12), paris('2021-06-12', 9),
+  atHome('2021-07-01')]
+const ft = findTrips(tripLib)
+t('home is the place with the most days', ft.home !== null && Math.abs(ft.home.lat - 39.53) < 0.01 && ft.home.place === 'Reno', ft.home)
+t('one trip, 3 days, 6 photos', ft.trips.length === 1 && ft.trips[0].days === 3 && ft.trips[0].count === 6 && ft.trips[0].startDate === '2021-06-10' && ft.trips[0].endDate === '2021-06-12', ft.trips)
+t('trip title names the place and month', ft.trips[0]?.title === 'Trip to Paris, Jun 2021', ft.trips[0]?.title)
+t('trip distance from home', (ft.trips[0]?.distanceKm ?? 0) > 8000, ft.trips[0]?.distanceKm)
+t('too few photos is not a trip', findTrips([...tripLib.slice(0, 4), ...tripLib.slice(4, 8), tripLib[10]]).trips.length === 0)
+t('nearby outings are not trips', findTrips(tripLib.map((p) => p.city === 'Paris' ? { ...p, lat: 39.6, lon: -119.7 } : p)).trips.length === 0)
+const twoTrips = findTrips([...tripLib.slice(0, 4), atHome('2021-04-01'), atHome('2021-04-02'), atHome('2021-05-01'), ...tripLib.slice(4, 7).map((p) => ({ ...p, takenAt: p.takenAt.replace('06-10', '06-01') })),
+  ...tripLib.slice(4, 7).map((p) => ({ ...p, takenAt: p.takenAt.replace('06-10', '06-02') })), ...tripLib.slice(4, 10), atHome('2021-07-01')])
+t('a long gap splits two trips', twoTrips.trips.length === 2, twoTrips.trips.map((x) => x.key))
+t('newest trip first', twoTrips.trips[0]?.startDate === '2021-06-10', twoTrips.trips.map((x) => x.startDate))
+t('fewer than 5 located photos: no home', findTrips(tripLib.slice(0, 3)).home === null)
+
+// --- edits (Phase 4)
+const E = (o: object) => EditsSchema.parse(o)
+t('empty edits are identity', isIdentity(E({})))
+t('a filter is not identity', !isIdentity(E({ filter: 'mono' })))
+t('rotate 90 swaps size', JSON.stringify(editedSize(4000, 3000, E({ rotate: 90 }))) === '{"width":3000,"height":4000}')
+t('rotate 180 keeps size', JSON.stringify(editedSize(4000, 3000, E({ rotate: 180 }))) === '{"width":4000,"height":3000}')
+t('crop after rotate', JSON.stringify(editedSize(4000, 3000, E({ rotate: 270, crop: { x: 0, y: 0, w: 0.5, h: 0.25 } }))) === '{"width":1500,"height":1000}')
+t('no edits: size unchanged', JSON.stringify(editedSize(4000, 3000, null)) === '{"width":4000,"height":3000}')
+t('unknown size stays unknown', editedSize(null, null, E({ rotate: 90 })).width === null)
+t('odd rotation rejected', !EditsSchema.safeParse({ rotate: 45 }).success)
+t('out-of-range crop rejected', !EditsSchema.safeParse({ crop: { x: 0, y: 0, w: 1.5, h: 1 } }).success)
+
+// ---------- App sign-in (PKCE) ----------
+// Expected value from Python: base64.urlsafe_b64encode(sha256(verifier)).rstrip('=')
+t('PKCE S256 is unpadded base64url of SHA-256', s256('dBjftJeZ4CVP-mJ92K9qpyBz2sT8nGlg9QyxmgnN6s8') === 'ALK123LPhk8uyZTV8nfu9HAdAUJ8Qm2a6hct_dLKRcw')
+t('PKCE verifier length and alphabet', PKCE.test('a'.repeat(43)) && !PKCE.test('a'.repeat(42)) && !PKCE.test('a'.repeat(129)) && !PKCE.test('a'.repeat(42) + '+'))
+t('app code works once', claimAppCode('j1', 2e9, 1e9) && !claimAppCode('j1', 2e9, 1e9) && claimAppCode('j2', 2e9, 1e9))
+t('expired codes are forgotten', claimAppCode('j3', 1000, 900) && claimAppCode('j3', 5000, 2000))
+
+
+// ---------- Live Photos ----------
+
+/** Synthetic Apple MakerNote: "Apple iOS\0", version, "MM", then a big-endian IFD at offset 14. */
+function appleMakerNote(tags: { tag: number; value: string }[], shift = 0): Buffer {
+  const head = Buffer.concat([Buffer.from('Apple iOS\0', 'latin1'), Buffer.from([0x00, 0x01]), Buffer.from('MM', 'latin1')])
+  const ifd = Buffer.alloc(2 + tags.length * 12 + 4)
+  ifd.writeUInt16BE(tags.length, 0)
+  const values: Buffer[] = []
+  let dataAt = head.length + ifd.length
+  tags.forEach((x, i) => {
+    const bytes = Buffer.from(x.value + '\0', 'latin1')
+    const e = 2 + i * 12
+    ifd.writeUInt16BE(x.tag, e)
+    ifd.writeUInt16BE(2, e + 2) // ASCII
+    ifd.writeUInt32BE(bytes.length, e + 4)
+    ifd.writeUInt32BE(dataAt + shift, e + 8)
+    values.push(bytes)
+    dataAt += bytes.length
+  })
+  return Buffer.concat([head, ifd, ...values])
+}
+
+const CID = '8A9B2C3D-4E5F-4A1B-9C8D-7E6F5A4B3C2D'
+const OTHER = '11112222-3333-4444-5555-666677778888'
+t('apple maker note content identifier', appleContentId(appleMakerNote([{ tag: 0x0011, value: CID }])) === CID)
+t('content identifier, not the image unique id', appleContentId(appleMakerNote([{ tag: 0x0011, value: CID }, { tag: 0x0015, value: OTHER }])) === CID)
+t('later entries are found too', appleContentId(appleMakerNote([{ tag: 0x0015, value: OTHER }, { tag: 0x0011, value: CID }])) === CID)
+t('lower case is normalised', appleContentId(appleMakerNote([{ tag: 0x0011, value: CID.toLowerCase() }])) === CID)
+t('offsets relative to the whole tiff block still resolve', appleContentId(appleMakerNote([{ tag: 0x0011, value: CID }], -12)) === CID)
+t('a Uint8Array maker note is accepted', appleContentId(new Uint8Array(appleMakerNote([{ tag: 0x0011, value: CID }]))) === CID)
+t('no content identifier tag', appleContentId(appleMakerNote([{ tag: 0x0015, value: OTHER }])) === undefined)
+t('not an apple maker note', appleContentId(Buffer.from('Nikon\0\0\0some bytes here', 'latin1')) === undefined)
+t('truncated maker note never throws', appleContentId(appleMakerNote([{ tag: 0x0011, value: CID }]).subarray(0, 20)) === undefined)
+t('garbage maker note never throws', appleContentId(Buffer.alloc(200, 0xff)) === undefined)
+t('missing maker note', appleContentId(undefined) === undefined && appleContentId(null) === undefined && appleContentId('x') === undefined)
+
+const still = (o: Partial<Half> = {}): Half => ({ type: 'image', mimeType: 'image/heic', originalFilename: 'IMG_1234.HEIC', takenAt: '2024-07-14 18:22:05', ...o })
+const motion = (o: Partial<Half> = {}): Half => ({ type: 'video', mimeType: 'video/quicktime', originalFilename: 'IMG_1234.MOV', takenAt: '2024-07-14 18:22:06', durationMs: 1500, ...o })
+
+t('stem ignores extension and case', stem('IMG_1234.HEIC') === 'img_1234' && stem('img_1234.mov') === 'img_1234')
+t('stem ignores folders', stem('DCIM/100APPLE/IMG_1234.MP4') === 'img_1234')
+t('heic and jpeg are stills', isStillHalf(still()) && isStillHalf(still({ mimeType: 'image/jpeg' })))
+t('png is not a live still', !isStillHalf(still({ mimeType: 'image/png' })))
+t('a short mov is a motion half', isMotionHalf(motion()))
+t('takeout mp4 is a motion half', isMotionHalf(motion({ mimeType: 'video/mp4', originalFilename: 'IMG_1234.MP4' })))
+t('a long video is not', !isMotionHalf(motion({ durationMs: 30_000 })))
+t('unknown duration, small file', isMotionHalf(motion({ durationMs: null, sizeBytes: 3e6 })))
+t('unknown duration, big file', !isMotionHalf(motion({ durationMs: null, sizeBytes: 40e6 })))
+t('a webm is never a motion half', !isMotionHalf(motion({ mimeType: 'video/webm' })))
+t('same name, a second apart', namesAndTimeMatch(still(), motion()))
+t('same name, far apart', !namesAndTimeMatch(still(), motion({ takenAt: '2024-07-14 18:25:06' })))
+t('different names', !namesAndTimeMatch(still(), motion({ originalFilename: 'IMG_9999.MOV' })))
+t('mp4 from takeout matches the heic', namesAndTimeMatch(still(), motion({ originalFilename: 'IMG_1234.mp4' })))
+t('name fallback pairs them', isLivePair(still(), motion()))
+t('one-sided content id falls back to the name', !isLivePair(still({ originalFilename: 'A.HEIC' }), { ...motion(), livePhotoCid: CID }))
+t('equal content ids pair unrelated names', isLivePair({ ...still({ originalFilename: 'A.HEIC' }), livePhotoCid: CID }, { ...motion({ originalFilename: 'B.MOV', takenAt: '2024-07-14 19:00:00' }), livePhotoCid: CID }))
+t('different content ids never pair', !isLivePair({ ...still(), livePhotoCid: CID }, { ...motion(), livePhotoCid: OTHER }))
+t('a long video is never paired', !isLivePair(still(), motion({ durationMs: 20_000 })))
+
+console.log(`\n${pass} passed, ${failN} failed`)
+process.exit(failN ? 1 : 0)

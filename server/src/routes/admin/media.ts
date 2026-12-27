@@ -1,0 +1,136 @@
+import { createRoute, z } from '@hono/zod-openapi'
+import { audit } from '../../lib/audit'
+import { router } from '../../lib/router'
+import { getSettings } from '../../lib/settings'
+import { enqueue, hasActiveJob } from '../../jobs/queue'
+import { geoStatus, hasDataset, getIndex, placeCount } from '../../media/geocode'
+import { ffmpegCaps, listGpuDevices, testAccel, vaInfo } from '../../media/video'
+import { deleteAllFaceData, faceProgress, facesReady } from '../../media/faces'
+import { usingTestEngine } from '../../media/faces/engine'
+import { modelDir, modelReport, modelStatus } from '../../media/faces/models'
+import { body, errors, json, OkSchema, secured } from '../schemas'
+import { SettingsSchema } from './system'
+
+export const adminMediaRoutes = router()
+const tags = ['Admin: Media']
+
+const VaInfoSchema = z.object({ available: z.boolean(), driver: z.string().nullable(), decode: z.array(z.string()), encode: z.array(z.string()), error: z.string().nullable() }).openapi('VaInfo')
+const Hardware = z.object({
+  ffmpeg: z.object({ found: z.boolean(), version: z.string().nullable(), hwaccels: z.array(z.string()), encoders: z.array(z.string()) }),
+  devices: z.array(z.object({
+    path: z.string(), name: z.string(), vendor: z.string().nullable(), driver: z.string().nullable(), kind: z.enum(['render', 'card', 'nvidia']),
+    vaapi: VaInfoSchema.nullable(),
+  })),
+  platform: z.string(),
+}).openapi('TranscodeHardware')
+
+adminMediaRoutes.openapi(createRoute({
+  method: 'get', path: '/admin/transcode/hardware', tags, security: secured, summary: 'Detected GPUs, VAAPI capabilities and ffmpeg encoders',
+  responses: { 200: json(Hardware), ...errors },
+}), async (c) => {
+  const [ffmpeg, devices] = await Promise.all([ffmpegCaps(), listGpuDevices()])
+  const withVa = await Promise.all(devices.map(async (d) => ({ ...d, vaapi: d.kind === 'render' ? await vaInfo(d.path) : null })))
+  return c.json({ ffmpeg, devices: withVa, platform: process.platform }, 200)
+})
+
+const TestResult = z.object({ ok: z.boolean(), ms: z.number(), method: z.string(), command: z.string(), log: z.string() }).openapi('TranscodeTestResult')
+
+adminMediaRoutes.openapi(createRoute({
+  method: 'post', path: '/admin/transcode/test', tags, security: secured,
+  summary: 'Encode a 3-second test clip with these settings (unsaved changes are allowed) to check the GPU works',
+  request: { body: body(SettingsSchema.shape.transcode.partial()) }, responses: { 200: json(TestResult), ...errors },
+}), async (c) => {
+  const s = { ...(await getSettings()).transcode, ...c.req.valid('json') }
+  const r = await testAccel(s)
+  await audit(c, 'admin.transcode.test', { details: { accel: s.accel, device: s.device, codec: s.videoCodec, ok: r.ok } })
+  return c.json(r, 200)
+})
+
+const GeoStatus = z.object({
+  enabled: z.boolean(), dataset: z.string(), downloaded: z.boolean(), downloading: z.boolean(), error: z.string().nullable(),
+  lastDownloadAt: z.string().nullable(), places: z.number(),
+}).openapi('GeocodingStatus')
+
+adminMediaRoutes.openapi(createRoute({ method: 'get', path: '/admin/geocoding', tags, security: secured, summary: 'Offline place-name data status', responses: { 200: json(GeoStatus), ...errors } }), async (c) => {
+  const { geocoding } = await getSettings()
+  const downloaded = await hasDataset(geocoding.dataset)
+  if (downloaded && !placeCount()) await getIndex().catch(() => null)
+  return c.json({
+    enabled: geocoding.enabled, dataset: geocoding.dataset, downloaded,
+    downloading: geoStatus.downloading || (await hasActiveJob('geodata.download')),
+    error: geoStatus.error, lastDownloadAt: geoStatus.lastDownloadAt, places: placeCount(),
+  }, 200)
+})
+
+const LivePhotoBackfill = z.object({ queued: z.boolean().openapi({ description: 'False when a run is already in progress' }) }).openapi('LivePhotoBackfill')
+
+adminMediaRoutes.openapi(createRoute({
+  method: 'post', path: '/admin/live-photos/backfill', tags, security: secured,
+  summary: 'Look through the library again for Live Photo halves to pair (runs once by itself after an upgrade)',
+  responses: { 200: json(LivePhotoBackfill), ...errors },
+}), async (c) => {
+  const busy = await hasActiveJob('livephotos.backfill')
+  if (!busy) await enqueue('livephotos.backfill', { force: true }, { priority: 2, maxAttempts: 2 })
+  await audit(c, 'admin.live_photos.backfill')
+  return c.json({ queued: !busy }, 200)
+})
+
+adminMediaRoutes.openapi(createRoute({ method: 'post', path: '/admin/geocoding/download', tags, security: secured, summary: 'Download (or refresh) the place-name data now', responses: { 200: json(OkSchema), ...errors } }), async (c) => {
+  if (!(await hasActiveJob('geodata.download'))) await enqueue('geodata.download', {}, { priority: 3 })
+  await audit(c, 'admin.geocoding.download')
+  return c.json({ ok: true as const }, 200)
+})
+
+// ---------- face grouping ----------
+
+const FaceModel = z.object({
+  key: z.string(), file: z.string(), licence: z.string(), source: z.string(), bytes: z.number(),
+  present: z.boolean().openapi({ description: 'Downloaded and matching its published checksum' }),
+}).openapi('FaceModel')
+
+const FaceStatus = z.object({
+  enabled: z.boolean(), ready: z.boolean().openapi({ description: 'On, with both models in place' }),
+  engine: z.enum(['onnx', 'test']).openapi({ description: "Which detector is loaded. 'test' is the stand-in used by the test suite and is refused in production" }),
+  downloading: z.boolean(), error: z.string().nullable(), lastDownloadAt: z.string().nullable(),
+  models: z.array(FaceModel), modelDir: z.string(),
+  scanned: z.number(), total: z.number(), people: z.number(), faces: z.number(), unassigned: z.number(),
+}).openapi('FaceStatus')
+
+adminMediaRoutes.openapi(createRoute({
+  method: 'get', path: '/admin/faces', tags, security: secured,
+  summary: 'Face grouping status: models, progress and how much has been found so far',
+  responses: { 200: json(FaceStatus), ...errors },
+}), async (c) => {
+  const { faces } = await getSettings()
+  const [models, ready, p] = await Promise.all([modelReport(), facesReady(), faceProgress()])
+  return c.json({
+    enabled: faces.enabled, ready, engine: usingTestEngine() ? ('test' as const) : ('onnx' as const),
+    downloading: modelStatus.downloading || (await hasActiveJob('faces.model.download')),
+    error: modelStatus.error, lastDownloadAt: modelStatus.lastDownloadAt,
+    models, modelDir: modelDir(),
+    scanned: p.done, total: p.total, people: p.people, faces: p.faces, unassigned: p.unassigned,
+  }, 200)
+})
+
+adminMediaRoutes.openapi(createRoute({
+  method: 'post', path: '/admin/faces/rescan', tags, security: secured,
+  summary: 'Look through the library again for faces (also happens by itself when the feature is switched on)',
+  responses: { 200: json(LivePhotoBackfill), ...errors },
+}), async (c) => {
+  const busy = await hasActiveJob('faces.backfill')
+  if (!busy) await enqueue('faces.backfill', {}, { priority: -5, maxAttempts: 2 })
+  await audit(c, 'admin.faces.rescan')
+  return c.json({ queued: !busy }, 200)
+})
+
+adminMediaRoutes.openapi(createRoute({
+  method: 'post', path: '/admin/faces/delete-all', tags, security: secured,
+  summary: 'Delete every face, person and face crop, for everybody',
+  description: 'Irreversible. Pass keepModels to leave the downloaded model files in place.',
+  request: { body: body(z.object({ keepModels: z.boolean().default(false) }).openapi('FaceDeleteAll')) },
+  responses: { 200: json(OkSchema), ...errors },
+}), async (c) => {
+  await deleteAllFaceData({ models: !c.req.valid('json').keepModels })
+  await audit(c, 'admin.faces.delete_all')
+  return c.json({ ok: true as const }, 200)
+})

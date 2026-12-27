@@ -1,0 +1,264 @@
+#!/bin/bash
+# PhotoX encrypted database disk.
+#
+# Keeps the PostgreSQL data on its own LUKS2 volume (a container file on the RAID) that is opened with a key
+# derived from the PhotoX vault. One passphrase, typed on the PhotoX unlock page, opens both: PhotoX sends
+# the derived key over a root-only unix socket, this helper checks it with cryptsetup, opens and mounts the
+# volume and starts the database container. Lock now (or stopping PhotoX) closes it again.
+# The socket is root:1000 0660 (PhotoX runs as uid/gid 1000 in its container).
+#
+#   sudo deploy/host/photox-disk install       install this helper, the systemd socket and the config
+#   sudo photox-disk setup [SIZE]              create the volume (default 20G) and move the database onto it
+#   sudo photox-disk status                    what is open, mounted and running
+#   sudo photox-disk open                      open by hand with the backup disk passphrase (emergencies)
+#   sudo photox-disk close                     stop the database and close the volume
+#   sudo photox-disk forget-plain              delete the old unencrypted database copy after setup
+#        photox-disk serve                     (systemd only) answer one request on the socket
+#
+# Config: /etc/photox/disk.conf. Needs: cryptsetup, rsync, docker with the compose plugin.
+set -u
+umask 077
+
+CONF=/etc/photox/disk.conf
+SOCK_DIR=/run/photox-disk
+# Close token: outside SOCK_DIR, which the PhotoX container can see. RAM only (/run), root only.
+TOKEN_FILE=/run/photox-disk.token
+[ -r "$CONF" ] && . "$CONF"
+PHOTOX_ROOT=${PHOTOX_ROOT:-/srv/photox}
+CONTAINER=${CONTAINER:-$PHOTOX_ROOT/db.luks}
+MAPPER=${MAPPER:-photox-db}
+MOUNT=${MOUNT:-$PHOTOX_ROOT/postgres-crypt}
+COMPOSE_DIR=${COMPOSE_DIR:-}
+DEV=/dev/mapper/$MAPPER
+
+die() { echo "photox-disk: $*" >&2; exit 1; }
+need_root() { [ "$(id -u)" = 0 ] || die "run this with sudo"; }
+need_cmds() { for c in "$@"; do command -v "$c" >/dev/null 2>&1 || die "missing command: $c (sudo apt install ${c%%.*})"; done; }
+is_open() { [ -e "$DEV" ]; }
+is_mounted() { mountpoint -q "$MOUNT" 2>/dev/null; }
+valid_key() { printf '%s' "$1" | grep -Eq '^[A-Za-z0-9+/]{43}=$'; }
+# The database is in the encrypted-db profile, which `ps` and `stop` would otherwise not see. Added to the
+# profiles from .env (tunnel, https), so `up` here never drops a service the normal `docker compose up` starts.
+env_profiles() {
+  p=$(grep -E '^COMPOSE_PROFILES=' "$COMPOSE_DIR/.env" 2>/dev/null | tail -1 | cut -d= -f2- | tr -d '"'"'"' \r')
+  printf '%s' "${p:+$p,}encrypted-db"
+}
+compose() { [ -n "$COMPOSE_DIR" ] && [ -f "$COMPOSE_DIR/docker-compose.yml" ] || die "COMPOSE_DIR in $CONF must be the PhotoX folder"; (cd "$COMPOSE_DIR" && COMPOSE_PROFILES=$(env_profiles) docker compose "$@"); }
+
+# The key never touches a disk: it goes from the socket straight into cryptsetup's stdin.
+key_to() { printf '%s' "$1" | base64 -d; }
+
+mount_and_start() {
+  if ! is_mounted; then
+    mkdir -p "$MOUNT"
+    mount -o nodev,nosuid,noexec "$DEV" "$MOUNT" || return 1
+  fi
+  [ -f "$MOUNT/pgdata/PG_VERSION" ] || { echo "no database found on the volume ($MOUNT/pgdata)"; return 1; }
+  compose up -d --no-deps db >/dev/null 2>&1 || { echo "could not start the database container"; return 1; }
+}
+
+stop_and_close() {
+  compose stop db >/dev/null 2>&1 || true
+  if is_mounted; then umount "$MOUNT" || { echo "the volume is still in use"; return 1; }; fi
+  if is_open; then cryptsetup close "$MAPPER" || { echo "cryptsetup close failed"; return 1; }; fi
+  rm -f "$TOKEN_FILE"
+}
+
+reply() { printf '%s\n' "$1"; exit 0; }
+
+valid_token() { printf '%s' "$1" | grep -Eq '^[0-9a-f]{64}$'; }
+# The token PhotoX must send to close the volume. Handed out only after the right key opened it.
+issue_token() {
+  t=$(cat "$TOKEN_FILE" 2>/dev/null)
+  if ! valid_token "$t"; then
+    t=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
+    ( umask 077; printf '%s' "$t" > "$TOKEN_FILE" )
+  fi
+  printf '%s' "$t"
+}
+
+serve() {
+  line=""
+  IFS= read -r -t 15 line || true
+  line=$(printf '%s' "$line" | tr -d '\r')
+  case "$line" in
+    "OPEN "*)
+      key=${line#OPEN }
+      valid_key "$key" || reply "ERR malformed key"
+      [ -f "$CONTAINER" ] || reply "OK not-configured"
+      if is_open; then
+        key_to "$key" | cryptsetup open --test-passphrase --key-file - "$CONTAINER" 2>/dev/null || reply "ERR this key does not open the database volume"
+        state=already-open
+      else
+        key_to "$key" | cryptsetup open --type luks2 --key-file - "$CONTAINER" "$MAPPER" 2>/dev/null || reply "ERR this key does not open the database volume (or it is damaged)"
+        state=opened
+      fi
+      unset key line
+      if ! msg=$(mount_and_start); then
+        # Don't leave a volume open that PhotoX has no token to close.
+        [ "$state" = opened ] && stop_and_close >/dev/null 2>&1
+        reply "ERR ${msg:-mount failed}"
+      fi
+      tok=$(issue_token)
+      echo "photox-disk: database volume $state" >&2
+      reply "OK $state $tok"
+      ;;
+    CLOSE|"CLOSE "*)
+      [ -f "$CONTAINER" ] || reply "OK not-configured"
+      tok=${line#CLOSE}; tok=${tok# }
+      is_open || reply "OK closed"
+      want=$(cat "$TOKEN_FILE" 2>/dev/null)
+      valid_token "$tok" && valid_token "$want" && [ "$tok" = "$want" ] || reply "ERR wrong or missing close token (unlock PhotoX again, or: sudo photox-disk close)"
+      msg=$(stop_and_close) || reply "ERR ${msg:-close failed}"
+      echo "photox-disk: database volume closed" >&2
+      reply "OK closed"
+      ;;
+    *) reply "ERR unknown command" ;;
+  esac
+}
+
+install_helper() {
+  need_root
+  here=$(cd "$(dirname "$0")" && pwd)
+  dir=$(cd "$here/../.." && pwd)
+  [ -f "$dir/docker-compose.yml" ] || die "run this from the PhotoX folder: sudo deploy/host/photox-disk install"
+  install -m 0755 "$here/photox-disk" /usr/local/sbin/photox-disk || die "could not install /usr/local/sbin/photox-disk"
+  install -m 0644 "$here/photox-disk.socket" /etc/systemd/system/photox-disk.socket || die "could not install the socket unit"
+  install -m 0644 "$here/photox-disk@.service" /etc/systemd/system/photox-disk@.service || die "could not install the service unit"
+  # Docker starts after the socket exists, so /run/photox-disk is there when the PhotoX container starts.
+  mkdir -p /etc/systemd/system/docker.service.d
+  printf '[Unit]\nWants=photox-disk.socket\nAfter=photox-disk.socket\n' > /etc/systemd/system/docker.service.d/photox-disk.conf ||
+    die "could not write the Docker drop-in"
+  mkdir -p /etc/photox
+  if [ ! -f "$CONF" ]; then
+    root=$(grep -E '^PHOTOX_ROOT=' "$dir/.env" 2>/dev/null | tail -1 | cut -d= -f2-)
+    cat > "$CONF" <<CONFEOF
+# PhotoX encrypted database disk (see deploy/host/photox-disk)
+PHOTOX_ROOT=${root:-/srv/photox}
+COMPOSE_DIR=$dir
+CONTAINER=${root:-/srv/photox}/db.luks
+MAPPER=photox-db
+MOUNT=${root:-/srv/photox}/postgres-crypt
+CONFEOF
+    chmod 0644 "$CONF"
+  fi
+  systemctl daemon-reload || die "systemctl daemon-reload failed"
+  systemctl enable --now photox-disk.socket || die "could not start photox-disk.socket (see: journalctl -u photox-disk.socket)"
+  echo "Installed. Config: $CONF. Next: sudo photox-disk setup"
+}
+
+read_secret() {
+  printf '%s' "$1" >&2
+  stty -echo 2>/dev/null; IFS= read -r REPLY; stty echo 2>/dev/null; echo >&2
+}
+
+setup() {
+  need_root
+  need_cmds cryptsetup rsync docker mountpoint fallocate mkfs.ext4
+  size=${1:-20G}
+  [ -e "$CONTAINER" ] && die "$CONTAINER already exists. The volume is already set up"
+  [ -f "$PHOTOX_ROOT/postgres/PG_VERSION" ] || die "no database found at $PHOTOX_ROOT/postgres (start PhotoX once first)"
+  compose ps -q --status running photox | grep -q . || die "PhotoX must be running (it can be locked) so the key can be derived"
+  cat >&2 <<TXT
+
+This moves the PhotoX database onto an encrypted volume of $size at $CONTAINER.
+PhotoX and the database are stopped for a few minutes. Make a backup first (Admin > Backups).
+
+TXT
+  read_secret "PhotoX vault passphrase or recovery key: "
+  key=$(printf '%s\n' "$REPLY" | compose exec -T photox bun scripts/vault-decrypt.ts --disk-key) || die "could not derive the key (wrong passphrase?)"
+  REPLY=""
+  valid_key "$key" || die "unexpected output while deriving the key"
+
+  echo "Creating the volume..." >&2
+  fallocate -l "$size" "$CONTAINER" || die "not enough space for $size"
+  chmod 0600 "$CONTAINER"
+  # The key is 256 random bits, so a slow password hash adds nothing; pbkdf2 keeps unlocking quick and light.
+  key_to "$key" | cryptsetup luksFormat --batch-mode --type luks2 --pbkdf pbkdf2 --iter-time 200 --key-file - "$CONTAINER" || { rm -f "$CONTAINER"; die "luksFormat failed"; }
+  key_to "$key" | cryptsetup open --type luks2 --key-file - "$CONTAINER" "$MAPPER" || die "could not open the new volume"
+  mkfs.ext4 -q -L photox-db "$DEV" || die "mkfs failed"
+  mkdir -p "$MOUNT" && mount -o nodev,nosuid,noexec "$DEV" "$MOUNT" || die "mount failed"
+
+  cat >&2 <<TXT
+
+Recommended: add a separate backup passphrase for this volume. It lets you open the database by hand
+(sudo photox-disk open) even if PhotoX itself can't start. Store it with your recovery key.
+TXT
+  printf 'Add a backup disk passphrase now? [Y/n] ' >&2; read -r yn
+  case "$yn" in
+    n|N|no) ;;
+    *)
+      # cryptsetup asks for the new passphrase on the terminal, so the existing key comes from a RAM-only file.
+      kf=$(mktemp -p /run photox-key.XXXXXX) && key_to "$key" > "$kf" &&
+        cryptsetup luksAddKey --key-file "$kf" "$CONTAINER" || echo "Skipped (you can add one later with cryptsetup luksAddKey)" >&2
+      [ -n "${kf:-}" ] && rm -f "$kf"
+      ;;
+  esac
+  unset key
+
+  echo "Stopping PhotoX and copying the database..." >&2
+  compose stop photox db || die "could not stop the containers"
+  rsync -aHAX --numeric-ids "$PHOTOX_ROOT/postgres/" "$MOUNT/pgdata/" || die "copy failed; the original is untouched at $PHOTOX_ROOT/postgres"
+  [ -f "$MOUNT/pgdata/PG_VERSION" ] || die "copy looks incomplete; the original is untouched"
+  mv "$PHOTOX_ROOT/postgres" "$PHOTOX_ROOT/postgres.plain-old"
+
+  env="$COMPOSE_DIR/.env"
+  cp -p "$env" "$env.before-encrypted-db"
+  if ! grep -q '^COMPOSE_FILE=' "$env"; then
+    echo 'COMPOSE_FILE=docker-compose.yml:deploy/compose.encrypted-db.yml' >> "$env"
+  elif ! grep -q '^COMPOSE_FILE=.*deploy/compose\.encrypted-db\.yml' "$env"; then
+    # install.sh may already list other extras (no GPU, no scanner): add this one at the end.
+    sed -i 's|^COMPOSE_FILE=\(.*\)$|COMPOSE_FILE=\1:deploy/compose.encrypted-db.yml|' "$env"
+  fi
+  grep -q '^PHOTOX_DISK_SOCKET=' "$env" || echo "PHOTOX_DISK_SOCKET=$SOCK_DIR/photox.sock" >> "$env"
+  systemctl enable --now photox-disk.socket >/dev/null 2>&1 || true
+  compose up -d || die "docker compose up failed"
+
+  cat >&2 <<TXT
+
+Done. Open PhotoX and unlock it as usual: the same passphrase now opens the database volume too.
+After checking that everything is there, delete the unencrypted copy: sudo photox-disk forget-plain
+(.env was saved as .env.before-encrypted-db.)
+TXT
+}
+
+open_manual() {
+  need_root
+  [ -f "$CONTAINER" ] || die "no volume at $CONTAINER"
+  is_open || cryptsetup open --type luks2 "$CONTAINER" "$MAPPER" || die "could not open"
+  msg=$(mount_and_start) || die "$msg"
+  echo "Open and mounted at $MOUNT; database started."
+}
+
+status() {
+  echo "volume:   $CONTAINER $( [ -f "$CONTAINER" ] && echo present || echo 'not set up')"
+  echo "open:     $(is_open && echo yes || echo no)"
+  echo "mounted:  $(is_mounted && echo "yes ($MOUNT)" || echo no)"
+  echo "socket:   $(systemctl is-active photox-disk.socket 2>/dev/null)"
+  [ -n "$COMPOSE_DIR" ] && echo "database: $(compose ps -q --status running db 2>/dev/null | grep -q . && echo running || echo stopped)"
+  [ -d "$PHOTOX_ROOT/postgres.plain-old" ] && echo "note:     the unencrypted copy $PHOTOX_ROOT/postgres.plain-old still exists (sudo photox-disk forget-plain)"
+  return 0
+}
+
+forget_plain() {
+  need_root
+  old="$PHOTOX_ROOT/postgres.plain-old"
+  [ -d "$old" ] || die "nothing to delete ($old does not exist)"
+  is_open && [ -f "$MOUNT/pgdata/PG_VERSION" ] || die "open PhotoX (unlock it) first, so the encrypted copy is checked before the old one is deleted"
+  printf 'Delete %s for good? Type yes: ' "$old" >&2; read -r yn
+  [ "$yn" = yes ] || die "not deleted"
+  rm -rf "$old"
+  fstrim -v "$PHOTOX_ROOT" >/dev/null 2>&1 || true
+  echo "Deleted. On SSDs, deleted blocks may survive until the drive reuses them; full-disk LUKS (README step 3) closes that gap."
+}
+
+case "${1:-}" in
+  serve) serve ;;
+  install) install_helper ;;
+  setup) shift; setup "$@" ;;
+  open) open_manual ;;
+  close) need_root; msg=$(stop_and_close) || die "$msg"; echo "Closed." ;;
+  status) status ;;
+  forget-plain) forget_plain ;;
+  *) awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "$0"; exit 2 ;;
+esac

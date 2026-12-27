@@ -1,0 +1,20 @@
+[Unit]
+Description=PhotoX encrypted database disk (socket for the PhotoX container)
+# Before Docker, so /run/photox-disk exists when the PhotoX container starts. photox-disk install also adds a
+# docker.service drop-in (Wants= + After=) so the order holds even if sockets.target comes late.
+Before=docker.service
+
+[Socket]
+ListenStream=/run/photox-disk/photox.sock
+# Only root and group 1000 (the user PhotoX runs as inside its container) may connect. Anyone who
+# connects can only ask to open the volume with the right key, or to close it.
+SocketUser=root
+SocketGroup=1000
+SocketMode=0660
+DirectoryMode=0755
+Accept=yes
+# One request at a time: each cryptsetup call takes memory and CPU.
+MaxConnections=1
+
+[Install]
+WantedBy=sockets.target

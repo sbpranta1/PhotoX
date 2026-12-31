@@ -25,7 +25,7 @@ import { derivativeFor, loadImage, renderEdits } from '../media/process'
 import { applyEdits, EditsSchema, isIdentity } from '../media/edits'
 import { autoEnhance, imageStats } from '../media/editmath'
 import { hit } from '../lib/ratelimit'
-import { assetDto, AssetSchema, body, errors, IdParam, json, OkSchema, secured } from './schemas'
+import { assetDto, AssetSchema, body, errors, IdParam, isoLocal, json, OkSchema, parseFps, secured } from './schemas'
 import { masterResponse, PlaybackSchema, playbackJson, playlistResponse, segmentResponse, StreamParams, StreamQuery, streamFileResponse } from './streaming'
 
 export const assetRoutes = router()
@@ -141,7 +141,14 @@ assetRoutes.openapi(createRoute({
 })
 
 const AssetDetail = AssetSchema.extend({
-  albums: z.array(z.object({ id: z.string().uuid(), title: z.string() })),
+  albums: z.array(z.object({
+    id: z.string().uuid(), title: z.string(),
+    coverAssetId: z.string().uuid().nullable(),
+    assetCount: z.number(),
+    startDate: z.string().nullable().openapi({ description: 'Local time of the oldest item' }),
+    endDate: z.string().nullable(),
+  })),
+  fps: z.number().nullable().openapi({ description: 'Videos: frames per second of the original' }),
   owned: z.boolean().openapi({ description: 'False when you see this photo through a shared album or your Duo partner' }),
   ownerName: z.string(),
   fromPartner: z.boolean().openapi({ description: 'In your Duo partner\'s library; use /duo/save to keep your own copy' }),
@@ -151,15 +158,24 @@ assetRoutes.openapi(createRoute({ method: 'get', path: '/assets/{id}', tags, sec
   const a = await getViewableAsset(c, c.req.valid('param').id)
   const uid = currentUser(c).id
   // Only list albums this user can see.
-  const albums = await db.select({ id: schema.albums.id, title: schema.albums.title }).from(schema.albumAssets)
+  // Same counting as the album list: live-motion halves and trashed items are not items of their own.
+  const shown = sql`from album_assets x join assets s on s.id = x.asset_id where x.album_id = ${schema.albums.id} and s.deleted_at is null and s.is_live_motion = false`
+  const albumRows = await db.select({
+    id: schema.albums.id, title: schema.albums.title,
+    coverAssetId: sql<string | null>`coalesce(${schema.albums.coverAssetId}, (select s.id ${shown} order by s.taken_at desc limit 1))`,
+    assetCount: sql<number>`(select count(*)::int ${shown})`,
+    startDate: sql<string | null>`(select min(s.taken_at)::text ${shown})`,
+    endDate: sql<string | null>`(select max(s.taken_at)::text ${shown})`,
+  }).from(schema.albumAssets)
     .innerJoin(schema.albums, eq(schema.albums.id, schema.albumAssets.albumId))
     .where(and(eq(schema.albumAssets.assetId, a.id), sql`(${schema.albums.ownerId} = ${uid} or exists (select 1 from album_members m where m.album_id = ${schema.albums.id} and m.user_id = ${uid}))`))
   const [o] = await db.select({ name: schema.users.name }).from(schema.users).where(eq(schema.users.id, a.ownerId))
   const { owned, ...asset } = a
   const p = owned ? null : await partnerOf(uid)
   const dto = assetDto(asset)
+  const albums = albumRows.map((r) => ({ ...r, assetCount: Number(r.assetCount), startDate: r.startDate ? isoLocal(r.startDate) : null, endDate: r.endDate ? isoLocal(r.endDate) : null }))
   // Edits and favorites are personal to the owner's row.
-  return c.json({ ...dto, isFavorite: owned && dto.isFavorite, albums, owned, ownerName: o?.name ?? '', fromPartner: !!p && p.id === a.ownerId }, 200)
+  return c.json({ ...dto, isFavorite: owned && dto.isFavorite, albums, fps: a.type === 'video' ? parseFps((a.exif as { fps?: unknown } | null)?.fps) : null, owned, ownerName: o?.name ?? '', fromPartner: !!p && p.id === a.ownerId }, 200)
 })
 
 const PatchAsset = z.object({

@@ -24,6 +24,10 @@ type Props = {
   /** Controlled pause (Memories). Leave undefined for a normal player. */
   paused?: boolean
   onEnded?: () => void
+  /** Called once when the video cannot play at all (an error message is shown otherwise). */
+  onFail?: () => void
+  /** Stretch the picture to the box (object-contain) instead of showing it at most at its own size. */
+  fill?: boolean
   className?: string
 }
 
@@ -68,7 +72,7 @@ function choose(info: Playback, pref: Pref): Mode {
 
 const nativeHls = () => document.createElement('video').canPlayType('application/vnd.apple.mpegurl') !== ''
 
-function Player({ base, poster, downloadUrl, autoPlay = true, muted, controls = true, paused, onEnded, className }: Props) {
+function Player({ base, poster, downloadUrl, autoPlay = true, muted, controls = true, paused, onEnded, onFail, fill, className }: Props) {
   const ref = useRef<HTMLVideoElement>(null)
   const [info, setInfo] = useState<Playback | null>(null)
   const [pref, setPref] = useState<Pref>(() => localStorage.getItem(PREF_KEY) ?? 'auto')
@@ -170,6 +174,8 @@ function Player({ base, poster, downloadUrl, autoPlay = true, muted, controls = 
     }
   }, [info, mode])
 
+  useEffect(() => { if (error) onFail?.() }, [error]) // eslint-disable-line react-hooks/exhaustive-deps
+
   useEffect(() => {
     const v = ref.current
     if (!v || paused === undefined) return
@@ -210,7 +216,7 @@ function Player({ base, poster, downloadUrl, autoPlay = true, muted, controls = 
       ) : null}
       <video
         ref={ref} poster={poster} controls={controls} autoPlay={autoPlay} muted={muted} playsInline
-        className={cx('max-h-full max-w-full', error && 'hidden')}
+        className={cx(fill ? 'size-full object-contain' : 'max-h-full max-w-full', error && 'hidden')}
         onEnded={onEnded} onError={onVideoError}
         onWaiting={() => { clearTimeout(stall.current); stall.current = setTimeout(autoSwitch, STALL_MS) }}
         onPlaying={() => clearTimeout(stall.current)} onSeeking={() => clearTimeout(stall.current)}

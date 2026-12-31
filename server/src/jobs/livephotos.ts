@@ -10,7 +10,7 @@ import { readEncryptedHead } from '../lib/cryptfile'
 import { readMarker, writeMarker } from '../lib/marker'
 import { withPlainUrl } from '../lib/plainserve'
 import { absPath, getLocation } from '../lib/storage'
-import { isLivePair, linkHalves, MAX_MOTION_BYTES, MAX_MOTION_MS, MAX_SKEW_MS } from '../media/live'
+import { isLivePair, linkHalves, matchFirst, MAX_MOTION_BYTES, MAX_MOTION_MS, MAX_SKEW_MS, sameStem } from '../media/live'
 import { readImageMeta, readVideoMeta } from '../media/metadata'
 import { demuxerFor } from '../media/mime'
 
@@ -27,14 +27,15 @@ const motionCandidates = (afterId: string) => db.select().from(a).where(and(
 )).orderBy(asc(a.id)).limit(50)
 
 /** Stills that could be the other half of `video`: same owner, unpaired, taken at the same moment. */
-const stillCandidates = (video: Asset) => db.select().from(a).where(and(
-  eq(a.ownerId, video.ownerId), eq(a.type, 'image'), isNull(a.deletedAt), isNull(a.livePhotoVideoId),
-  sql`${a.mimeType} in ('image/heic', 'image/heif', 'image/jpeg')`,
-  or(
-    video.livePhotoCid ? eq(a.livePhotoCid, video.livePhotoCid) : undefined,
-    sql`abs(extract(epoch from (${a.takenAt} - ${video.takenAt}::timestamp))) * 1000 <= ${MAX_SKEW_MS}`,
-  ),
-)).orderBy(asc(a.takenAt)).limit(20)
+function stillCandidates(video: Asset) {
+  const byCid = video.livePhotoCid ? eq(a.livePhotoCid, video.livePhotoCid) : undefined
+  const byName = and(sameStem(a.originalFilename, video.originalFilename), sql`abs(extract(epoch from (${a.takenAt} - ${video.takenAt}::timestamp))) <= 15 * 3600`)
+  return db.select().from(a).where(and(
+    eq(a.ownerId, video.ownerId), eq(a.type, 'image'), isNull(a.deletedAt), isNull(a.livePhotoVideoId),
+    sql`${a.mimeType} in ('image/heic', 'image/heif', 'image/jpeg')`,
+    or(byCid, sql`abs(extract(epoch from (${a.takenAt} - ${video.takenAt}::timestamp))) * 1000 <= ${MAX_SKEW_MS}`, byName),
+  )).orderBy(matchFirst(byCid, byName), asc(a.takenAt)).limit(20)
+}
 
 /** Read (and remember) the content identifier of a row whose metadata was never looked at for one. */
 async function readContentId(row: Asset): Promise<Asset> {

@@ -123,7 +123,11 @@ export async function onVaultUnlocked({ firstTime }: vault.UnlockInfo) {
   startScheduler()
   if (!marker.filesEncrypted && !(await hasActiveJob('vault.migrate'))) await enqueue('vault.migrate', {}, { priority: 5, maxAttempts: 5 })
   // One-off for libraries uploaded before Live Photos were understood (jobs/livephotos.ts).
-  if (!marker.livePhotosPaired && !(await hasActiveJob('livephotos.backfill'))) await enqueue('livephotos.backfill', {}, { priority: -1, maxAttempts: 2 })
+  // While the EXIF repair below is still due, it pairs Live Photos itself once it has read the identifiers.
+  if (marker.imageMetaRefreshed && !marker.livePhotosPaired && !(await hasActiveJob('livephotos.backfill'))) await enqueue('livephotos.backfill', {}, { priority: -1, maxAttempts: 2 })
+  // Up to v0.7.0, iPhone photos from iOS 18 on were stored without EXIF (jobs/imagemeta.ts). Read them again;
+  // that job pairs Live Photos afterwards.
+  if (!marker.imageMetaRefreshed && !(await hasActiveJob('images.meta'))) await enqueue('images.meta', {}, { priority: 0, maxAttempts: 2 })
 }
 
 export async function onVaultLocked() {

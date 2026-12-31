@@ -52,8 +52,34 @@ function formatExposure(v: unknown): string | undefined {
 const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.replace(/\0/g, '').trim() : undefined)
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : Array.isArray(v) && typeof v[0] === 'number' ? v[0] : undefined)
 
+/**
+ * exifr (7.1.x) refuses any HEIC/AVIF whose leading `ftyp` box is longer than 50 bytes. iPhones on iOS 18
+ * and later list more compatible brands (`MiHB MiHA heix MiHE MiPr ... tmap`), which makes it 52+, so every
+ * modern iPhone photo came back with no EXIF at all: no date, camera, place or Live Photo identifier.
+ *
+ * The fix keeps every byte offset in the file valid: the ftyp box is rewritten as a short one naming just
+ * the brand exifr looks for, and the bytes it gave up become a `free` box of the same total size.
+ */
+export function exifReadable(buf: Buffer): Buffer {
+  if (buf.length < 32 || buf.toString('latin1', 4, 8) !== 'ftyp') return buf
+  const size = buf.readUInt32BE(0)
+  if (size <= 50 || size > 4096 || size > buf.length) return buf
+  const brands = [buf.toString('latin1', 8, 12)]
+  for (let o = 16; o + 4 <= size; o += 4) brands.push(buf.toString('latin1', o, o + 4))
+  const brand = brands.includes('heic') ? 'heic' : brands.includes('avif') ? 'avif'
+    : brands.some((b) => /^hei[cxms]$|^mif1$/.test(b)) ? 'heic' : null
+  if (!brand) return buf
+  const out = Buffer.from(buf)
+  // ftyp: size 20, major brand, minor version 0, one compatible brand. Then free: the remaining bytes.
+  out.writeUInt32BE(20, 0); out.write('ftyp', 4, 'latin1'); out.write(brand, 8, 'latin1')
+  out.writeUInt32BE(0, 12); out.write(brand, 16, 'latin1')
+  out.writeUInt32BE(size - 20, 20); out.write('free', 24, 'latin1')
+  return out
+}
+
 /** EXIF from the start of an image (the caller passes a decrypted buffer; EXIF lives in the first few MB). */
-export async function readImageMeta(buf: Buffer): Promise<MediaMeta> {
+export async function readImageMeta(input: Buffer): Promise<MediaMeta> {
+  const buf = exifReadable(input)
   let raw: Record<string, any> | undefined
   try {
     raw = await exifr.parse(buf, {

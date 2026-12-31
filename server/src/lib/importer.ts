@@ -290,7 +290,9 @@ async function importEntry(st: RunState, e: ArchiveEntry, source: ImportSession[
     })
     const archived = st.index.archivedDirs.some((d) => dir === d || dir.startsWith(`${d}/`))
     await applyMeta(out.body.id, meta, archived)
-    for (const title of st.index.albums[lower(e.name)] ?? []) await addToAlbum(st.user.id, title, st.index.albumInfo[title] ?? null, out.body.id)
+    // The motion half of a Live Photo is shown through its still, so it never becomes an album item itself.
+    const [row] = await db.select({ motion: schema.assets.isLiveMotion }).from(schema.assets).where(eq(schema.assets.id, out.body.id)).limit(1)
+    if (!row?.motion) for (const title of st.index.albums[lower(e.name)] ?? []) await addToAlbum(st.user.id, title, st.index.albumInfo[title] ?? null, out.body.id)
     if (out.body.duplicate) st.counts.duplicates++; else st.counts.imported++
   } catch (err: any) {
     await w.abort().catch(() => {})

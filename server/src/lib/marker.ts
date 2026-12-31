@@ -2,7 +2,7 @@ import { eq } from 'drizzle-orm'
 import { db, schema } from '../db'
 
 /** Kept in the settings table: which vault this database belongs to, how far the v0.5 upgrade got, and whether Live Photos were paired. */
-export type VaultMarker = { id: string; secretsUpgraded: boolean; filesEncrypted: boolean; livePhotosPaired?: boolean }
+export type VaultMarker = { id: string; secretsUpgraded: boolean; filesEncrypted: boolean; livePhotosPaired?: boolean; imageMetaRefreshed?: boolean }
 const MARKER_KEY = '_vault'
 
 export async function readMarker(): Promise<VaultMarker | null> {

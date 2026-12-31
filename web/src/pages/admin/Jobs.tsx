@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { RefreshCw, RotateCcw, Trash2, Wand2 } from 'lucide-react'
+import { CirclePlay, RefreshCw, RotateCcw, Trash2, Wand2 } from 'lucide-react'
 import { api, ok } from '../../api/client'
 import { ago, dateTime, num } from '../../lib/format'
 import { errMsg, useToast } from '../../lib/toast'
@@ -9,6 +9,7 @@ import { Badge, Button, PageSpinner, Section, Spinner, confirm } from '../../com
 const labels: Record<string, string> = {
   'asset.process': 'Process upload', 'backup.run': 'Backup', 'storage.move': 'Move library', 'trash.purge': 'Empty old trash', maintenance: 'Maintenance', 'user.delete': 'Delete user data',
   'storage.dedupe': 'Merge identical files', 'duo.merge': 'Duo: merge identical files', 'duo.autosave': 'Duo: save partner photos',
+  'images.meta': 'Read photo details again', 'livephotos.backfill': 'Pair Live Photos',
 }
 const label = (t: string) => labels[t] ?? t
 
@@ -55,6 +56,10 @@ export function AdminJobs() {
           <Button onClick={() => reprocess('missing')} loading={busy === 're-missing'}><Wand2 className="size-4" />Missing thumbnails</Button>
           <Button onClick={() => reprocess('failed')} loading={busy === 're-failed'}><RotateCcw className="size-4" />Failed items</Button>
           <Button variant="ghost" onClick={() => reprocess('all')} loading={busy === 're-all'}>Everything</Button>
+          <Button variant="ghost" title="Reads the date, camera and place of iPhone photos again, then matches each Live Photo with its video" loading={busy === 'live'}
+            onClick={() => act('live', () => ok(api.POST('/api/admin/live-photos/backfill')).then((r) => ({ affected: r.queued ? 1 : 0 })), (n) => (n ? 'Started. Live Photos appear as they are paired.' : 'Already running'))}>
+            <CirclePlay className="size-4" />Pair Live Photos
+          </Button>
         </div>
       </Section>
 

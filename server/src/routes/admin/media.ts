@@ -69,8 +69,9 @@ adminMediaRoutes.openapi(createRoute({
   summary: 'Look through the library again for Live Photo halves to pair (runs once by itself after an upgrade)',
   responses: { 200: json(LivePhotoBackfill), ...errors },
 }), async (c) => {
-  const busy = await hasActiveJob('livephotos.backfill')
-  if (!busy) await enqueue('livephotos.backfill', { force: true }, { priority: 2, maxAttempts: 2 })
+  const busy = (await hasActiveJob('livephotos.backfill')) || (await hasActiveJob('images.meta'))
+  // Photos stored without their EXIF are read again first; that job then runs the pairing itself.
+  if (!busy) await enqueue('images.meta', { force: true }, { priority: 2, maxAttempts: 2 })
   await audit(c, 'admin.live_photos.backfill')
   return c.json({ queued: !busy }, 200)
 })

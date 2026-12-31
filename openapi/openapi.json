@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "PhotoX API",
-    "version": "0.7.0",
+    "version": "0.7.1",
     "description": "Self-hosted photo library. Every feature of the web app is available here."
   },
   "servers": [
@@ -922,13 +922,47 @@
                     },
                     "title": {
                       "type": "string"
+                    },
+                    "coverAssetId": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "uuid"
+                    },
+                    "assetCount": {
+                      "type": "number"
+                    },
+                    "startDate": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "Local time of the oldest item"
+                    },
+                    "endDate": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
                     }
                   },
                   "required": [
                     "id",
-                    "title"
+                    "title",
+                    "coverAssetId",
+                    "assetCount",
+                    "startDate",
+                    "endDate"
                   ]
                 }
+              },
+              "fps": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "description": "Videos: frames per second of the original"
               },
               "owned": {
                 "type": "boolean",
@@ -944,6 +978,7 @@
             },
             "required": [
               "albums",
+              "fps",
               "owned",
               "ownerName",
               "fromPartner"

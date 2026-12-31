@@ -21,7 +21,7 @@ const LANES: Record<string, Lane> = {
   // Face grouping is a background chore on someone's home PC: exactly one worker, and it yields to
   // everything else because its jobs are queued at a negative priority.
   faces: { types: ['faces.model.download', 'faces.detect', 'faces.cluster', 'faces.backfill'], workers: () => 1, active: 0 },
-  system: { types: ['trash.purge', 'storage.move', 'backup.run', 'maintenance', 'user.delete', 'geodata.download', 'places.backfill', 'storage.dedupe', 'duo.merge', 'duo.autosave', 'vault.migrate', 'uploads.cleanup', 'livephotos.backfill', 'import.run'], workers: () => 1, active: 0 },
+  system: { types: ['trash.purge', 'storage.move', 'backup.run', 'maintenance', 'user.delete', 'geodata.download', 'places.backfill', 'storage.dedupe', 'duo.merge', 'duo.autosave', 'vault.migrate', 'uploads.cleanup', 'livephotos.backfill', 'images.meta', 'import.run'], workers: () => 1, active: 0 },
 }
 
 const handlers = new Map<string, Handler>()

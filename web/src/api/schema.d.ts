@@ -13975,7 +13975,15 @@ export interface components {
                 /** Format: uuid */
                 id: string;
                 title: string;
+                /** Format: uuid */
+                coverAssetId: string | null;
+                assetCount: number;
+                /** @description Local time of the oldest item */
+                startDate: string | null;
+                endDate: string | null;
             }[];
+            /** @description Videos: frames per second of the original */
+            fps: number | null;
             /** @description False when you see this photo through a shared album or your Duo partner */
             owned: boolean;
             ownerName: string;

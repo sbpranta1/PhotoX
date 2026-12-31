@@ -10,6 +10,7 @@ export type VideoProbe = {
   format: string
   durationSec: number
   bitRate: number
+  /** `rotation`: clockwise degrees (0, 90, 180, 270) the picture is turned for display. */
   video: { codec: string; profile?: string; pixFmt: string; width: number; height: number; rotation: number; bitRate: number; fps: number; transfer?: string; primaries?: string; durationSec?: number } | null
   audio: { codec: string; channels: number; bitRate: number } | null
 }
@@ -29,7 +30,11 @@ export async function probeVideo(input: string, demuxer?: string): Promise<Video
     const info = JSON.parse(text)
     const vs = (info.streams ?? []).find((s: any) => s.codec_type === 'video' && s.disposition?.attached_pic !== 1)
     const as = (info.streams ?? []).find((s: any) => s.codec_type === 'audio')
-    const rot = Number(vs?.tags?.rotate ?? vs?.side_data_list?.find((d: any) => d.rotation !== undefined)?.rotation ?? 0)
+    // Clockwise degrees to turn the picture for display. The old `rotate` tag is clockwise; the display
+    // matrix ffprobe reports now is counter-clockwise (an upright iPhone portrait video says -90).
+    const tag = vs?.tags?.rotate
+    const matrix = vs?.side_data_list?.find((d: any) => d.rotation !== undefined)?.rotation
+    const rot = tag !== undefined ? Number(tag) : -Number(matrix ?? 0)
     const [fn, fd] = String(vs?.avg_frame_rate ?? '0/1').split('/').map(Number)
     return {
       format: String(info.format?.format_name ?? ''),
@@ -127,6 +132,28 @@ export type BuildInput = { input: string; inputArgs?: string[]; output: string; 
 /** CPU presets slower than this can't keep up with someone watching, so live conversion caps them. */
 const LIVE_PRESETS = new Set(['ultrafast', 'superfast', 'veryfast', 'faster'])
 
+/** Frame rate of the source, or 30 when the file does not say. */
+export const sourceFps = (p: VideoProbe) => (p.video && p.video.fps > 0 && p.video.fps <= 240 ? p.video.fps : 30)
+
+/**
+ * Frame rate of a live stream. A phone films at 60, 120 or 240 fps (slow motion); a stream gets at most 60
+ * at 1080p and above and 30 below that or when the picture is tone mapped (HDR to SDR is per-frame CPU work).
+ * Fewer frames is the largest saving there is: every later step, and the encoder, does that much less.
+ */
+export function streamFps(p: VideoProbe, height: number, hdr: boolean): number {
+  const src = sourceFps(p)
+  const max = hdr || height < 1080 ? 30 : 60
+  return src > max + 0.5 ? max : src
+}
+
+/** Filters that turn a picture `cw` degrees clockwise (what ffmpeg's autorotate would add). */
+export function rotateFilters(cw: number): string[] {
+  if (cw === 90) return ['transpose=clock']
+  if (cw === 270) return ['transpose=cclock']
+  if (cw === 180) return ['hflip', 'vflip']
+  return []
+}
+
 /**
  * Build the ffmpeg argument list (without the ffmpeg binary itself). Pure function so it can be unit tested.
  * Full GPU path decodes, scales and encodes on the GPU. The hybrid path decodes on the CPU (needed for rotated
@@ -136,8 +163,16 @@ export function buildTranscodeArgs({ input, inputArgs = [], output, probe, setti
   const disp = displaySize(probe)
   const out = targetSize(disp.width, disp.height, st ? (String(st.height) as TranscodeSettings['resolution']) : s.resolution)
   const hdr = isHdr(probe) && s.tonemap !== 'disabled'
-  // GPU decode can't apply rotation or our software tonemap, so those sources decode on the CPU.
-  const gpuDecode = hwDecode && accel !== 'none' && accel !== 'amf' && accel !== 'v4l2m2m' && probe.video!.rotation === 0 && !hdr
+  const rotation = probe.video!.rotation
+  // NVIDIA streams decode on the GPU even when the picture must be turned or tone mapped: the GPU decodes and
+  // shrinks it, and only the small picture comes back to the CPU for those steps. Decoding a 4K 120 fps
+  // 10-bit iPhone video on the CPU is what used to max out every core.
+  const hybrid = accel === 'nvenc' && !!st && (rotation !== 0 || hdr)
+  // Elsewhere GPU decode can't apply rotation or our software tonemap, so those sources decode on the CPU.
+  const gpuDecode = hwDecode && accel !== 'none' && accel !== 'amf' && accel !== 'v4l2m2m' && (hybrid || (rotation === 0 && !hdr))
+  // Streams drop frames first (60 fps at most, 30 for HDR or below 1080p), so nothing after does extra work.
+  const fps = st ? streamFps(probe, st.height, hdr) : sourceFps(probe)
+  const fpsFilter = st && fps < sourceFps(probe) ? `fps=${fps}` : ''
   // Streams are always H.264 in MPEG-TS: the one combination every browser, phone and TV plays.
   const codec: TranscodeSettings['videoCodec'] = st ? 'h264' : s.videoCodec
   const enc = encoderFor(accel, codec)
@@ -148,7 +183,9 @@ export function buildTranscodeArgs({ input, inputArgs = [], output, probe, setti
   const needScale = out.width !== disp.width || out.height !== disp.height
   // Scale first, then tone map: tone mapping is the slow part, so it runs on the smaller picture.
   const tone = hdr ? `zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=${s.tonemap}:desat=0,zscale=t=bt709:m=bt709:r=tv` : ''
-  const sw = (flags: string, tail: string[]) => [needScale ? `scale=${out.width}:${out.height}:flags=${flags}` : '', tone, ...tail].filter(Boolean).join(',')
+  const sw = (flags: string, tail: string[]) => [fpsFilter, needScale ? `scale=${out.width}:${out.height}:flags=${flags}` : '', tone, ...tail].filter(Boolean).join(',')
+  // `fps` only drops frames and never touches pixels, so it also runs on GPU frames before the GPU scaler.
+  const hw = (scale: string) => [fpsFilter, scale].filter(Boolean).join(',')
   let vf: string
 
   switch (accel) {
@@ -156,7 +193,7 @@ export function buildTranscodeArgs({ input, inputArgs = [], output, probe, setti
       a.push('-init_hw_device', `vaapi=va:${s.device || '/dev/dri/renderD128'}`, '-filter_hw_device', 'va')
       if (gpuDecode) a.push('-hwaccel', 'vaapi', '-hwaccel_device', 'va', '-hwaccel_output_format', 'vaapi')
       a.push(...seek, ...inputArgs, '-i', input)
-      vf = gpuDecode ? `scale_vaapi=w=${out.width}:h=${out.height}:format=nv12` : sw('bicubic', ['format=nv12', 'hwupload'])
+      vf = gpuDecode ? hw(`scale_vaapi=w=${out.width}:h=${out.height}:format=nv12`) : sw('bicubic', ['format=nv12', 'hwupload'])
       break
     }
     case 'qsv': {
@@ -166,14 +203,26 @@ export function buildTranscodeArgs({ input, inputArgs = [], output, probe, setti
       a.push('-filter_hw_device', 'hw')
       if (gpuDecode) a.push('-hwaccel', 'qsv', '-hwaccel_device', 'hw', '-hwaccel_output_format', 'qsv')
       a.push(...seek, ...inputArgs, '-i', input)
-      vf = gpuDecode ? `scale_qsv=w=${out.width}:h=${out.height}:format=nv12` : sw('bicubic', ['format=nv12', 'hwupload=extra_hw_frames=64'])
+      vf = gpuDecode ? hw(`scale_qsv=w=${out.width}:h=${out.height}:format=nv12`) : sw('bicubic', ['format=nv12', 'hwupload=extra_hw_frames=64'])
       break
     }
     case 'nvenc': {
       const gpu = /^\d+$/.test(s.device) ? s.device : '0'
       if (gpuDecode) a.push('-hwaccel', 'cuda', '-hwaccel_device', gpu, '-hwaccel_output_format', 'cuda')
+      // CUDA frames can't go through the transpose ffmpeg would add by itself; it is added below instead.
+      if (gpuDecode && hybrid && rotation !== 0) a.push('-noautorotate')
       a.push(...seek, ...inputArgs, '-i', input)
-      vf = gpuDecode ? `scale_cuda=w=${out.width}:h=${out.height}:format=yuv420p` : sw('bicubic', ['format=yuv420p'])
+      if (!gpuDecode) vf = sw('bicubic', ['format=yuv420p'])
+      else if (!hybrid) vf = hw(`scale_cuda=w=${out.width}:h=${out.height}:format=yuv420p`)
+      else {
+        // Scale on the GPU in the source's own layout (before turning), then download the small picture.
+        const turned = rotation === 90 || rotation === 270
+        const [w, h] = turned ? [out.height, out.width] : [out.width, out.height]
+        const tenBit = /10|12/.test(probe.video!.pixFmt)
+        // hwdownload hands back the GPU's own layout (p010 / nv12); zscale wants planar 10-bit for the tone map.
+        vf = [fpsFilter, `scale_cuda=w=${w}:h=${h}`, 'hwdownload', `format=${tenBit ? 'p010le' : 'nv12'}`,
+          tone && tenBit ? 'format=yuv420p10le' : '', ...rotateFilters(rotation), tone, 'format=yuv420p'].filter(Boolean).join(',')
+      }
       break
     }
     default: {
@@ -223,7 +272,6 @@ export function buildTranscodeArgs({ input, inputArgs = [], output, probe, setti
   }
   if (st) {
     // A keyframe exactly every segSec seconds: segment N always starts at N * segSec, whichever run made it.
-    const fps = probe.video!.fps > 0 && probe.video!.fps <= 120 ? probe.video!.fps : 30
     const gop = String(Math.max(1, Math.round(fps * st.segSec)))
     a.push('-g', gop, '-keyint_min', gop, '-force_key_frames', `expr:gte(t,n_forced*${st.segSec})`)
     // Segments are cut at video keyframes, so audio is always re-encoded to stay in step.
@@ -251,7 +299,12 @@ export function encodePlans(base: Omit<BuildInput, 'accel' | 'hwDecode'>): Encod
   const s = base.settings
   const plans: EncodePlan[] = []
   if (s.accel !== 'none') {
-    if (s.hwDecode) plans.push({ label: `${s.accel} (GPU decode + encode)`, accel: s.accel, hwDecode: true, args: buildTranscodeArgs({ ...base, accel: s.accel, hwDecode: true }) })
+    if (s.hwDecode) {
+      const args = buildTranscodeArgs({ ...base, accel: s.accel, hwDecode: true })
+      // Some sources (rotated or HDR, on Intel/AMD) still decode on the CPU: say so instead of claiming the GPU.
+      const gpu = args.includes('-hwaccel')
+      plans.push({ label: `${s.accel} (${gpu ? 'GPU decode + encode' : 'CPU decode, GPU encode'})`, accel: s.accel, hwDecode: gpu, args })
+    }
     plans.push({ label: `${s.accel} (CPU decode, GPU encode)`, accel: s.accel, hwDecode: false, args: buildTranscodeArgs({ ...base, accel: s.accel, hwDecode: false }) })
     if (!s.fallbackToSoftware) return dedupe(plans)
   }

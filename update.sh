@@ -164,8 +164,8 @@ else
 ${B}Where is the new version?${N} $INSTALL_DIR is not a git checkout, so give it one of:
   1. Copy the new PhotoX folder to the server (e.g. scp -r PhotoX you@server:~/photox-new), then
        sudo bash ~/photox-new/update.sh
-  2. sudo bash $0 /path/to/photox-0.7.0.tar.gz     (or .zip, or a folder)
-  3. sudo bash $0 https://example.com/photox-0.7.0.tar.gz
+  2. sudo bash $0 /path/to/photox-0.7.1.tar.gz     (or .zip, or a folder)
+  3. sudo bash $0 https://example.com/photox-0.7.1.tar.gz
 HELP
   exit 1
 fi

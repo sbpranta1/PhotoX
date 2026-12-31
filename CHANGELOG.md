@@ -6,6 +6,24 @@ When updating, read the **Upgrade notes** of every version you skip.
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-30
+Live Photos from recent iPhones pair up again, 4K/120 fps HDR iPhone videos stream on the GPU instead of every CPU core, and the photo Info panel is laid out like Google Photos with a map and a Live Photo play button.
+
+### Added
+- Web viewer: a **Play Live Photo** button in the top bar (the circle-play icon) plays the motion once; press it again to stop. Press and hold on the photo still works. The clip goes through the normal video player, so an iPhone HEVC clip a browser can't decode plays from the converted stream instead of failing silently.
+- **Info panel redesign** (web and mobile): description, the **Albums** the item is in (cover, item count, date span), then Details: date ("Dec 30" / "Today, 8:38 PM GMT-08:00", pencil to edit), camera ("Apple iPhone 16 Pro" / "ƒ/1.78  1/30  6.765mm  ISO1000"), file ("24.5MP  4284 × 5712  Live Photo", or resolution, fps and length for videos), upload date, size on the server, place, and a small map with a pin (same tiles as the Map page; hidden when the map is turned off). `GET /api/assets/{id}` now returns `albums[].coverAssetId/assetCount/startDate/endDate` and `fps`.
+- Admin > Jobs > Maintenance: **Pair Live Photos** re-reads iPhone photo details and pairs Live Photos again.
+- Mobile: the LIVE chip falls back to the converted stream when the phone can't open the clip as stored.
+
+### Fixed
+- **iPhone photos from iOS 18 on were stored without any EXIF**: no date, camera, GPS or Live Photo id. Their HEIC header (`ftyp` box) is longer than the EXIF reader accepted, so it gave up on the whole file. PhotoX now shortens that header in memory before reading (offsets unchanged, the file is never modified). Imported photos fell back to the Google Takeout time, which is UTC, so they could sit up to a day off in the timeline.
+- **Only a few Live Photos paired after an import.** Pairing needs the Live Photo id from the still, which the bug above hid. Pairing also matches same-name files (IMG_0759.HEIC + IMG_0759.MP4) whose times differ by whole time-zone hours, the right half is looked at first when many photos share the same second (bursts), and the motion half of a Takeout import is no longer added to albums on its own.
+- **4K 120 fps HDR iPhone videos used every CPU thread while streaming on an NVIDIA GPU.** Rotated or HDR video was decoded and scaled on the CPU at full frame rate. Now NVDEC decodes, `scale_cuda` scales on the GPU, and only the small frame is rotated and tone-mapped on the CPU. The stream is capped at 60 fps (30 fps for HDR and below 1080p), applied first in every chain. If GPU decoding fails the next plan ("CPU decode, GPU encode") takes over by itself.
+- Two qualities of the same video converting at once for one viewer (for example 1080p and 720p after the player switched). Starting a quality now stops that viewer's other conversions of the same video.
+
+### Upgrade notes
+- Nothing to do. On first start PhotoX reads the EXIF of HEIC/HEIF/AVIF photos stored without any, fixes their date, camera and place, then pairs Live Photos across the library (Admin > Jobs shows **Read photo details again** and **Pair Live Photos**). Photos whose date you changed by hand are re-dated from the EXIF only if the EXIF has a date.
+
 ## [0.7.0] - 2026-12-30
 Videos are no longer converted at upload. The original plays as it is, and a converted stream is made only while someone watches a video their device can't play or their connection can't carry. Plus live CPU, RAM and GPU usage in the admin panel, faster uploads and a one-command updater.
 

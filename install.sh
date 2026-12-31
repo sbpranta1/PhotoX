@@ -25,7 +25,7 @@ umask 022
 export DEBIAN_FRONTEND=noninteractive
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
-PHOTOX_VERSION=0.7.0
+PHOTOX_VERSION=0.7.1
 LOG=/var/log/photox-install.log
 CONF=/etc/photox/install.conf
 MIN_COMPOSE=2.24.0

@@ -23,7 +23,7 @@ import { plainUrl, withPlainUrl } from '../lib/plainserve'
 import { getSettings, type TranscodeSettings } from '../lib/settings'
 import { absPath, getLocation } from '../lib/storage'
 import { demuxerFor } from './mime'
-import { displaySize, encodePlans, ffmpegPath, isHdr, parseBitrate, probeVideo, targetSize, transcodeReason, urlInputArgs, type VideoProbe } from './video'
+import { displaySize, encodePlans, ffmpegPath, isHdr, parseBitrate, probeVideo, streamFps, targetSize, transcodeReason, urlInputArgs, type VideoProbe } from './video'
 
 export const SEG_SEC = 4
 const LADDER = [2160, 1440, 1080, 720, 480, 360]
@@ -75,8 +75,11 @@ const videoSeconds = (p: VideoProbe) => {
 export const segmentCount = (p: VideoProbe) => Math.max(1, Math.ceil(Math.max(0, videoSeconds(p) - 0.1) / SEG_SEC))
 
 /** Bitrate for one rendition: about 5 Mbps at 1080p30, scaled by picture size, never above the source or the admin cap. */
+/** Frame rate of the rendition whose shorter side is `short` (media/video.ts streamFps). */
+const rendFps = (p: VideoProbe, s: TranscodeSettings, short: number) => streamFps(p, short, isHdr(p) && s.tonemap !== 'disabled')
+
 function bitrateFor(p: VideoProbe, width: number, height: number, s: TranscodeSettings) {
-  let br = 5_000_000 * Math.pow((width * height) / (1920 * 1080), 0.75) * ((p.video?.fps ?? 30) > 40 ? 1.4 : 1)
+  let br = 5_000_000 * Math.pow((width * height) / (1920 * 1080), 0.75) * (rendFps(p, s, Math.min(width, height)) > 40 ? 1.4 : 1)
   const cap = parseBitrate(s.maxBitrate)
   if (cap) br = Math.min(br, cap)
   const src = p.video?.bitRate || p.bitRate
@@ -165,8 +168,8 @@ export async function masterPlaylist(a: Asset, viewer: string): Promise<string> 
   const s = (await getSettings()).transcode
   const p = await requireStreamable(a, s)
   const lines = ['#EXTM3U', '#EXT-X-VERSION:3', '#EXT-X-INDEPENDENT-SEGMENTS']
-  const fps = p.video!.fps > 0 && p.video!.fps <= 120 ? p.video!.fps : 30
   for (const r of renditions(p, s)) {
+    const fps = rendFps(p, s, Number(r.id))
     const level = r.width * r.height > 2_100_000 ? (r.width * r.height > 3_700_000 ? '33' : '32') : fps > 40 ? '2A' : '28'
     const codecs = `avc1.6400${level}${p.audio ? ',mp4a.40.2' : ''}`
     const bw = Math.round((r.bitrate + (p.audio ? audioBits(s) : 0)) * 1.1)
@@ -203,6 +206,9 @@ async function requireStreamable(a: Asset, s: TranscodeSettings): Promise<VideoP
 type Session = {
   key: string
   assetId: string
+  /** The file and the player this session serves; one player only ever watches one quality at a time. */
+  source: string
+  viewer: string
   srcPath: string
   demuxer?: string
   probe: VideoProbe
@@ -258,7 +264,7 @@ async function getSession(a: Asset, id: string, viewer: string): Promise<Session
   if (!sess) {
     const loc = await getLocation(a.storageLocationId)
     sess = {
-      key, assetId: a.id, srcPath: absPath(loc, a.originalPath), demuxer: demuxerFor(a.mimeType), probe, rend, segCount: segmentCount(probe),
+      key, assetId: a.id, source: sourceKey(a), viewer, srcPath: absPath(loc, a.originalPath), demuxer: demuxerFor(a.mimeType), probe, rend, segCount: segmentCount(probe),
       dir: join(config.plainTmpDir, 'hls', createHash('sha1').update(key).digest('hex').slice(0, 20)),
       settings: s, fp: fingerprint(s), done: new Set(), proc: null, runId: 0, runStart: 0, runEnd: 0, planIdx: 0, planLabel: null, paused: false, finished: false,
       release: null, lastSeg: 0, lastReq: Date.now(), waiting: 0, error: null, failedAt: 0, stderr: '', startedAt: Date.now(), ready: Promise.resolve(),
@@ -371,6 +377,9 @@ export async function segment(a: Asset, id: string, n: number, viewer: string): 
   if (!Number.isInteger(n) || n < 0 || n >= sess.segCount) throw new StreamError(404, 'No such segment')
   sess.lastReq = Date.now()
   sess.lastSeg = n
+  // The player switched quality: the conversion it left behind is of no use to anyone, so it stops now
+  // instead of running on for IDLE_STOP_MS. Its finished segments stay, for a quick switch back.
+  for (const o of sessions.values()) if (o !== sess && o.proc && !o.waiting && o.source === sess.source && o.viewer === sess.viewer) stopRun(o)
   const deadline = Date.now() + WAIT_MS
   let started = false
   sess.waiting++

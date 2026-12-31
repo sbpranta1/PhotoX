@@ -80,6 +80,14 @@ export const AssetSchema = z.object({
 
 export const isoLocal = (s: string) => s.replace(' ', 'T').slice(0, 19)
 
+/** Frame rate from ffprobe's avg_frame_rate ("120/1", "30000/1001") or a plain number; null when unknown. */
+export function parseFps(v: unknown): number | null {
+  const m = typeof v === 'number' ? [String(v), String(v), '1'] : typeof v === 'string' ? /^(\d+(?:\.\d+)?)(?:\/(\d+))?$/.exec(v.trim()) : null
+  if (!m) return null
+  const f = Number(m[1]) / Number(m[2] ?? 1)
+  return Number.isFinite(f) && f > 0 && f <= 1000 ? Math.round(f * 100) / 100 : null
+}
+
 export function assetDto(a: Asset): z.infer<typeof AssetSchema> {
   const size = editedSize(a.width, a.height, a.edits)
   return {

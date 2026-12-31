@@ -3,7 +3,10 @@ process.env.PHOTOX_DATA_DIR ??= `${process.env.TEMP ?? '/tmp'}/photox-unit`
 import sharp from 'sharp'
 import yazl from 'yazl'
 import { defaultSettings, type TranscodeSettings } from '../src/lib/settings'
-import { buildTranscodeArgs, encodePlans, parseBitrate, targetSize, transcodeReason, type VideoProbe } from '../src/media/video'
+import { buildTranscodeArgs, encodePlans, parseBitrate, rotateFilters, streamFps, targetSize, transcodeReason, type VideoProbe } from '../src/media/video'
+import { exifReadable } from '../src/media/metadata'
+import { parseFps } from '../src/routes/schemas'
+import { metaPatch } from '../src/jobs/imagemeta'
 import { SEG_SEC, codecString, renditions, segmentCount } from '../src/media/stream'
 import { PLACE_INDEX_VERSION, parseIndex, lookup, unzipEntry } from '../src/media/geocode'
 import { retryDue } from '../src/jobs/scheduler'
@@ -12,7 +15,7 @@ import { groupSimilar, hamming } from '../src/media/similar'
 import { findTrips, haversineKm, type TripPhoto } from '../src/media/trips'
 import { EditsSchema, editedSize, isIdentity } from '../src/media/edits'
 import { appleContentId } from '../src/media/makernote'
-import { isLivePair, isMotionHalf, isStillHalf, namesAndTimeMatch, stem, type Half } from '../src/media/live'
+import { isLivePair, isMotionHalf, isStillHalf, namesAndTimeMatch, sameMoment, stem, type Half } from '../src/media/live'
 import { claimAppCode, PKCE, s256 } from '../src/lib/appauth'
 
 let pass = 0, failN = 0
@@ -116,6 +119,37 @@ const rPortrait = renditions(P({ v: { width: 1080, height: 1920 } }), S({ resolu
 t('renditions: portrait keeps orientation', rPortrait[0]?.width === 720 && rPortrait[0]?.height === 1280, rPortrait[0])
 t('codecString h264 high', /^avc1\.6400/.test(codecString(P()) ?? ''), codecString(P()))
 t('codecString hevc', /^hvc1\./.test(codecString(P({ v: { codec: 'hevc' } })) ?? ''))
+
+// --- iPhone 4K 120 fps HDR (the clip that maxed out the CPU)
+t('streamFps: 120 -> 60 at 1080p', streamFps(P({ v: { fps: 120 } }), 1080, false) === 60)
+t('streamFps: 120 -> 30 below 1080p', streamFps(P({ v: { fps: 120 } }), 720, false) === 30)
+t('streamFps: HDR -> 30', streamFps(P({ v: { fps: 120 } }), 2160, true) === 30)
+t('streamFps: 30 untouched', streamFps(P({ v: { fps: 30 } }), 1080, true) === 30)
+t('streamFps: odd rate under the cap untouched', streamFps(P({ v: { fps: 28.39 } }), 720, false) === 28.39)
+t('rotateFilters', rotateFilters(90)[0] === 'transpose=clock' && rotateFilters(270)[0] === 'transpose=cclock' && rotateFilters(180).join() === 'hflip,vflip' && !rotateFilters(0).length)
+const iphone = P({ v: { codec: 'hevc', pixFmt: 'yuv420p10le', transfer: 'arib-std-b67', width: 3840, height: 2160, rotation: 90, fps: 120 } })
+const ip = buildTranscodeArgs({ input: 'in.mov', output: 'seg/index.m3u8', probe: iphone, settings: S({ accel: 'nvenc' }), accel: 'nvenc', hwDecode: true, stream: st(0, 1080) })
+t('iphone hdr: GPU decode on nvidia', has(ip, '-hwaccel', 'cuda') && ip.includes('-noautorotate') && ip.indexOf('-noautorotate') < ip.indexOf('-i'))
+t('iphone hdr: fps first, GPU scale in source layout, CPU turn + tonemap on the small picture',
+  /^fps=30,scale_cuda=w=1920:h=1080,hwdownload,format=p010le,format=yuv420p10le,transpose=clock,zscale=t=linear.*tonemap=tonemap=hable.*,format=yuv420p$/.test(vfOf(ip)), vfOf(ip))
+t('iphone hdr: keyframe interval follows the capped rate', has(ip, '-g', String(30 * SEG_SEC)))
+t('iphone hdr: tagged bt709', has(ip, '-color_trc', 'bt709'))
+const ipSdr = buildTranscodeArgs({ input: 'in.mov', output: 'seg/index.m3u8', probe: P({ v: { codec: 'hevc', width: 3840, height: 2160, rotation: 270, fps: 60 } }), settings: S({ accel: 'nvenc' }), accel: 'nvenc', hwDecode: true, stream: st(0, 720) })
+t('rotated sdr on nvidia: nv12 download, no tonemap', vfOf(ipSdr) === 'fps=30,scale_cuda=w=1280:h=720,hwdownload,format=nv12,transpose=cclock,format=yuv420p', vfOf(ipSdr))
+const ipFile = buildTranscodeArgs({ input: 'in.mov', output: 'out.mp4', probe: iphone, settings: S({ accel: 'nvenc' }), accel: 'nvenc', hwDecode: true })
+t('file output (not a stream) still decodes rotated/HDR on the CPU', !ipFile.includes('-hwaccel') && !ipFile.includes('-noautorotate') && !vfOf(ipFile).startsWith('fps='))
+const nvPlain = buildTranscodeArgs({ input: 'in.mov', output: 'seg/index.m3u8', probe: P({ v: { width: 3840, height: 2160, fps: 120 } }), settings: S({ accel: 'nvenc' }), accel: 'nvenc', hwDecode: true, stream: st(0, 1080) })
+t('upright sdr on nvidia: fps cap then scale_cuda', vfOf(nvPlain) === 'fps=60,scale_cuda=w=1920:h=1080:format=yuv420p', vfOf(nvPlain))
+const va120 = buildTranscodeArgs({ input: 'in.mov', output: 'seg/index.m3u8', probe: P({ v: { width: 3840, height: 2160, fps: 120 } }), settings: S({ accel: 'vaapi' }), accel: 'vaapi', hwDecode: true, stream: st(0, 1080) })
+t('vaapi stream: fps cap before scale_vaapi', vfOf(va120).startsWith('fps=60,scale_vaapi='), vfOf(va120))
+const cpuHdr = buildTranscodeArgs({ input: 'in.mov', output: 'seg/index.m3u8', probe: iphone, settings: S(), accel: 'none', hwDecode: false, stream: st(0, 720) })
+t('software stream: fps cap first', vfOf(cpuHdr).startsWith('fps=30,scale='), vfOf(cpuHdr))
+const nv30 = buildTranscodeArgs({ input: 'in.mov', output: 'seg/index.m3u8', probe: P(), settings: S({ accel: 'nvenc' }), accel: 'nvenc', hwDecode: true, stream: st(0, 720) })
+t('no fps filter when the source is slow enough', !vfOf(nv30).includes('fps='), vfOf(nv30))
+const vaRotPlans = encodePlans({ input: 'in.mov', output: 'seg/index.m3u8', probe: iphone, settings: S({ accel: 'vaapi' }), stream: st(0, 720) })
+t('plan label says CPU decode when the GPU cannot decode it', vaRotPlans[0]!.label === 'vaapi (CPU decode, GPU encode)', vaRotPlans.map((p) => p.label))
+const nvPlans = encodePlans({ input: 'in.mov', output: 'seg/index.m3u8', probe: iphone, settings: S({ accel: 'nvenc' }), stream: st(0, 720) })
+t('nvidia iphone plans: GPU decode first, CPU decode as fallback', nvPlans[0]!.label === 'nvenc (GPU decode + encode)' && nvPlans[1]!.label === 'nvenc (CPU decode, GPU encode)', nvPlans.map((p) => p.label))
 
 // --- similarity
 t('hamming 0', hamming(0xffffffff, 0, 0xffffffff, 0) === 0)
@@ -354,6 +388,39 @@ t('one-sided content id falls back to the name', !isLivePair(still({ originalFil
 t('equal content ids pair unrelated names', isLivePair({ ...still({ originalFilename: 'A.HEIC' }), livePhotoCid: CID }, { ...motion({ originalFilename: 'B.MOV', takenAt: '2024-07-14 19:00:00' }), livePhotoCid: CID }))
 t('different content ids never pair', !isLivePair({ ...still(), livePhotoCid: CID }, { ...motion(), livePhotoCid: OTHER }))
 t('a long video is never paired', !isLivePair(still(), motion({ durationMs: 20_000 })))
+t('sameMoment: seconds apart', sameMoment('2026-12-29 10:30:25', '2026-12-29 10:30:27'))
+t('sameMoment: UTC vs Pacific', sameMoment('2026-12-29 18:30:25', '2026-12-29 10:30:26'))
+t('sameMoment: India half hour', sameMoment('2026-12-29 05:00:00', '2026-12-29 10:30:01'))
+t('sameMoment: 8h10m is not', !sameMoment('2026-12-29 18:40:25', '2026-12-29 10:30:25'))
+t('sameMoment: beyond any zone', !sameMoment('2026-12-30 10:30:25', '2026-12-29 10:30:25'))
+t('takeout: still dated in UTC (no EXIF) still pairs by name',
+  isLivePair(still({ originalFilename: 'IMG_0759.HEIC', takenAt: '2026-12-29 18:30:25' }), motion({ mimeType: 'video/mp4', originalFilename: 'IMG_0759.MP4', takenAt: '2026-12-29 10:30:25', durationMs: 2870 })))
+t('takeout: other photo same hour does not pair', !isLivePair(still({ originalFilename: 'IMG_0760.HEIC', takenAt: '2026-12-29 18:30:27' }), motion({ originalFilename: 'IMG_0759.MP4', takenAt: '2026-12-29 10:30:25' })))
+
+// --- HEIC from iOS 18+ (ftyp longer than exifr accepts)
+const ftyp = (brands: string[]) => {
+  const b = Buffer.alloc(16 + brands.length * 4)
+  b.writeUInt32BE(b.length, 0); b.write('ftyp', 4, 'latin1'); b.write('heic', 8, 'latin1')
+  brands.forEach((x, i) => b.write(x, 16 + i * 4, 'latin1'))
+  return b
+}
+const ios = Buffer.concat([ftyp(['mif1', 'MiHB', 'MiHA', 'heix', 'MiHE', 'MiPr', 'heic', 'miaf', 'tmap']), Buffer.from('\0\0\0\x10metaXXXXXXXX', 'latin1')])
+const fixed = exifReadable(ios)
+t('long ftyp: shortened to 20 bytes naming heic', fixed.readUInt32BE(0) === 20 && fixed.toString('latin1', 4, 12) === 'ftypheic' && fixed.toString('latin1', 16, 20) === 'heic')
+t('long ftyp: rest becomes a free box, every later offset unchanged',
+  fixed.readUInt32BE(20) === 52 - 20 && fixed.toString('latin1', 24, 28) === 'free' && fixed.length === ios.length && fixed.subarray(52).equals(ios.subarray(52)))
+t('long ftyp: input left alone', ios.readUInt32BE(0) === 52)
+const short = Buffer.concat([ftyp(['mif1', 'heic']), Buffer.alloc(16)])
+t('short ftyp untouched', exifReadable(short) === short)
+t('jpeg untouched', exifReadable(Buffer.from([0xff, 0xd8, 0xff, 0xe1, ...Array(40).fill(0)])).readUInt16BE(0) === 0xffd8)
+const mp = metaPatch({ width: 4032, height: 3024, latitude: 1, livePhotoCid: null, cameraMake: null },
+  { takenAt: '2026-12-29 10:30:25', tzOffsetMin: -480, cameraMake: 'Apple', cameraModel: 'iPhone 16 Pro', fNumber: 1.78, latitude: 39.5, longitude: -119.7, contentId: CID, exif: { Make: 'Apple' } })
+t('meta refresh: EXIF date and camera filled in', mp.takenAt === '2026-12-29 10:30:25' && mp.tzOffsetMin === -480 && mp.cameraModel === 'iPhone 16 Pro' && mp.fNumber === 1.78)
+t('meta refresh: place set by hand (or by the sidecar) kept', mp.latitude === undefined)
+t('meta refresh: Live Photo id stored', mp.livePhotoCid === CID)
+t('meta refresh: nothing found still marks it read', JSON.stringify(metaPatch({ width: 1, height: 1, latitude: null, livePhotoCid: null, cameraMake: 'X' }, {})) === '{"exif":{}}')
+t('fps: ffprobe fractions', parseFps('120/1') === 120 && parseFps('30000/1001') === 29.97 && parseFps(59.94) === 59.94)
+t('fps: junk is unknown', parseFps('0/0') === null && parseFps(undefined) === null && parseFps('abc') === null)
 
 console.log(`\n${pass} passed, ${failN} failed`)
 process.exit(failN ? 1 : 0)

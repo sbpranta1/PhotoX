@@ -6,7 +6,7 @@
  * The still carries `livePhotoVideoId`; the video is flagged `isLiveMotion` and is hidden from every
  * listing (lib/access.ts), though it can still be opened by id to play it.
  */
-import { and, eq, inArray, isNull, ne, or, sql } from 'drizzle-orm'
+import { and, eq, inArray, isNull, ne, or, sql, type AnyColumn, type SQL } from 'drizzle-orm'
 import { db, schema } from '../db'
 import type { Asset } from '../db/schema'
 
@@ -40,12 +40,33 @@ export function isMotionHalf(a: Half): boolean {
 /** Local wall-clock "YYYY-MM-DD HH:MM:SS" as milliseconds (the zone cancels out: both halves use the same). */
 const clockMs = (takenAt: string) => Date.parse(`${takenAt.replace(' ', 'T').slice(0, 19)}Z`)
 
+/** Time zones are whole quarter hours, at most 14 hours from UTC. */
+const QUARTER_HOUR_MS = 15 * 60_000
+const MAX_ZONE_MS = 14 * 3600_000
+
+/**
+ * True when two wall-clock times are the same moment: within a few seconds, or a whole number of quarter
+ * hours apart (one half was dated in UTC or another zone, as a Takeout file without EXIF can be).
+ */
+export function sameMoment(t1: string, t2: string): boolean {
+  const [s, v] = [clockMs(t1), clockMs(t2)]
+  if (!Number.isFinite(s) || !Number.isFinite(v)) return false
+  const d = Math.abs(s - v)
+  if (d <= MAX_SKEW_MS) return true
+  if (d > MAX_ZONE_MS + MAX_SKEW_MS) return false
+  const off = d % QUARTER_HOUR_MS
+  return Math.min(off, QUARTER_HOUR_MS - off) <= MAX_SKEW_MS
+}
+
 /** The fallback match when neither half has an Apple content identifier: same name, taken together. */
 export function namesAndTimeMatch(still: Half, video: Half): boolean {
   if (stem(still.originalFilename) !== stem(video.originalFilename)) return false
-  const [s, v] = [clockMs(still.takenAt), clockMs(video.takenAt)]
-  return Number.isFinite(s) && Number.isFinite(v) && Math.abs(s - v) <= MAX_SKEW_MS
+  return sameMoment(still.takenAt, video.takenAt)
 }
+
+/** SQL: this row's file name has the same stem as `filename` (IMG_1234.HEIC and IMG_1234.MP4). */
+export const sameStem = (col: SQL | AnyColumn, filename: string) =>
+  sql`lower(trim(regexp_replace(regexp_replace(${col}, ${'^.*[\\\\/]'}, ''), ${'\\.[^.]+$'}, ''))) = ${stem(filename)}`
 
 /** True when these two rows are the two halves of one Live Photo. */
 export function isLivePair(still: Half & { livePhotoCid?: string | null }, video: Half & { livePhotoCid?: string | null }): boolean {
@@ -58,15 +79,22 @@ const a = schema.assets
 /** Rows nothing points at yet, so a video is never claimed by a second still. */
 const unclaimed = sql`not exists (select 1 from assets s where s.live_photo_video_id = ${a.id})`
 
+/** Order: same identifier, then same name, then anything taken at the same time (so the limit never hides the real half). */
+export const matchFirst = (byCid: SQL | undefined, byName: SQL | undefined) =>
+  sql`case when ${byCid ?? sql`false`} then 0 when ${byName ?? sql`false`} then 1 else 2 end`
+
 /** Candidates on the other side of the pair: same owner, not trashed, not already part of a pair. */
 async function candidates(row: Asset, want: 'still' | 'video'): Promise<Asset[]> {
   const sameClock = sql`abs(extract(epoch from (${a.takenAt} - ${row.takenAt}::timestamp))) * 1000 <= ${MAX_SKEW_MS}`
   const byCid = row.livePhotoCid ? and(eq(a.livePhotoCid, row.livePhotoCid), ne(a.id, row.id)) : undefined
+  // Same name within a day either way: isLivePair then decides (identifier, or same moment in any zone).
+  const byName = and(sameStem(a.originalFilename, row.originalFilename),
+    sql`abs(extract(epoch from (${a.takenAt} - ${row.takenAt}::timestamp))) <= 15 * 3600`)
   return db.select().from(a).where(and(
     eq(a.ownerId, row.ownerId), isNull(a.deletedAt), ne(a.id, row.id),
     want === 'still' ? and(eq(a.type, 'image'), isNull(a.livePhotoVideoId)) : and(eq(a.type, 'video'), eq(a.isLiveMotion, false), unclaimed),
-    or(byCid, sameClock),
-  )).orderBy(a.createdAt).limit(20)
+    or(byCid, sameClock, byName),
+  )).orderBy(matchFirst(byCid, byName), a.createdAt).limit(20)
 }
 
 /**

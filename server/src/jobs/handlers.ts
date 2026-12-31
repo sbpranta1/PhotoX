@@ -11,6 +11,7 @@ import { encryptFile, isEncrypted } from '../lib/cryptfile'
 import { readMarker, writeMarker } from '../lib/marker'
 import { allowPlaintext, storedSize } from '../lib/stored'
 import { backfillLivePhotos } from './livephotos'
+import { refreshImageMeta } from './imagemeta'
 import { withMotionHalves } from '../media/live'
 import { hashAsset, markFailed, processAsset } from '../media/process'
 import { backfillPlaces, downloadDataset } from '../media/geocode'
@@ -194,6 +195,7 @@ export function registerHandlers() {
   // One attempt only: a half-done import resumes from its checkpoint when the user presses Start again.
   registerJob('import.run', async ({ importId }) => runImport(importId))
   registerJob('livephotos.backfill', async ({ force }, { progress }) => { await backfillLivePhotos(progress, !!force) })
+  registerJob('images.meta', async ({ force }, { progress }) => { await refreshImageMeta(progress, !!force) })
 
   registerJob('user.delete', async ({ userId }) => deleteUserCompletely(userId))
 }

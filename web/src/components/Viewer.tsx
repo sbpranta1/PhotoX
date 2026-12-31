@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Link, useNavigate } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Archive, ArchiveRestore, ArrowLeft, Calendar, Camera, ChevronLeft, ChevronRight, Download, FileImage, Heart, ImagePlus, Images, Info, Lock, LockOpen, MapPin, MessageCircle, Pencil, Plus, Radio, RotateCcw, SlidersHorizontal, Trash2, User, X, ZoomIn, ZoomOut } from 'lucide-react'
-import { api, ApiError, assetUrl, editedUrl, ok, originalUrl, thumbUrl, thumbVer, videoUrl, type AssetDetail, type TimelineAsset } from '../api/client'
+import { Aperture, Archive, ArchiveRestore, ArrowLeft, Calendar, ChevronLeft, ChevronRight, CirclePause, CirclePlay, Download, FileImage, FileVideo, HardDrive, Heart, ImagePlus, Info, Lock, LockOpen, MapPin, MessageCircle, Pencil, Plus, RotateCcw, SlidersHorizontal, Trash2, Upload, User, X, ZoomIn, ZoomOut } from 'lucide-react'
+import { api, ApiError, assetUrl, editedUrl, ok, originalUrl, thumbUrl, thumbVer, type AssetDetail, type S, type TimelineAsset } from '../api/client'
 import { VideoPlayer } from './VideoPlayer'
-import { bytes, localDateTime } from '../lib/format'
+import { bytes, duration, parseLocal } from '../lib/format'
 import { placeholder } from '../lib/thumbhash'
 import { useToast, errMsg } from '../lib/toast'
 import { AssetPeople } from '../pages/People'
@@ -17,6 +17,7 @@ import { confirm, cx, Spinner } from './ui'
 import type { View } from './Timeline'
 
 const WEB_IMAGE = /^image\/(jpeg|png|webp|gif|avif|bmp)$/
+const MiniMap = lazy(() => import('./MiniMap'))
 
 type Props = { view: View; albumId?: string; items: TimelineAsset[]; index: number; onIndex: (i: number) => void; onClose: () => void; onChanged: () => void }
 
@@ -28,8 +29,11 @@ export function Viewer({ view, albumId, items, index, onIndex, onClose, onChange
   const detail = useQuery({ queryKey: ['asset', listed.id], queryFn: () => ok(api.GET('/api/assets/{id}', { params: { path: { id: listed.id } } })) })
   const a = detail.data
   // The detail is fresher than the list (e.g. right after an edit), so let it refresh the picture.
-  const item: TimelineAsset = a && a.id === listed.id ? { ...listed, status: a.status, width: a.width, height: a.height, editedAt: a.editedAt } : listed
+  const item: TimelineAsset = a && a.id === listed.id ? { ...listed, status: a.status, width: a.width, height: a.height, editedAt: a.editedAt, livePhotoVideoId: a.livePhotoVideoId } : listed
   const [editing, setEditing] = useState(false)
+  // Live Photo motion: plays once from the button in the top bar (or press and hold on the photo).
+  const [live, setLive] = useState(false)
+  useEffect(() => setLive(false), [item.id])
   const [talk, setTalk] = useState(false)
   const album = useQuery({ queryKey: ['albums', albumId], queryFn: () => ok(api.GET('/api/albums/{id}', { params: { path: { id: albumId! } } })), enabled: view === 'album' && !!albumId })
   const albumOwner = album.data?.role === 'owner'
@@ -99,10 +103,11 @@ export function Viewer({ view, albumId, items, index, onIndex, onClose, onChange
   return createPortal(
     <div className="fixed inset-0 z-[70] flex bg-black text-white" onMouseMove={poke}>
       <div className="relative min-w-0 flex-1">
-        <Stage key={item.id} item={item} mime={a?.mimeType} onSwipe={(d) => (d > 0 ? prev() : next())} onTap={() => setChrome((c) => !c)} />
+        <Stage key={item.id} item={item} mime={a?.mimeType} playLive={live} onLive={setLive} onSwipe={(d) => (d > 0 ? prev() : next())} onTap={() => setChrome((c) => !c)} />
         <div className={cx('absolute inset-x-0 top-0 flex items-center gap-1 bg-gradient-to-b from-black/70 to-transparent p-2 transition-opacity', chrome ? 'opacity-100' : 'pointer-events-none opacity-0')}>
           <IconBtn icon={ArrowLeft} label="Back (Esc)" onClick={onClose} />
           <div className="flex-1" />
+          {item.type === 'image' && item.livePhotoVideoId && <IconBtn icon={live ? CirclePause : CirclePlay} label={live ? 'Stop Live Photo' : 'Play Live Photo'} active={live} onClick={() => setLive((v) => !v)} />}
           {view === 'trash' ? (
             <>
               <IconBtn icon={RotateCcw} label="Restore" onClick={() => act('restore')} />
@@ -153,15 +158,16 @@ export function Viewer({ view, albumId, items, index, onIndex, onClose, onChange
 }
 
 /** The photo/video itself: progressive load (blur -> thumb -> preview -> original when zoomed), wheel/pinch zoom, drag pan, swipe. */
-function Stage({ item, mime, onSwipe, onTap }: { item: TimelineAsset; mime?: string; onSwipe: (dir: number) => void; onTap: () => void }) {
+function Stage({ item, mime, playLive, onLive, onSwipe, onTap }: { item: TimelineAsset; mime?: string; playLive: boolean; onLive: (on: boolean) => void; onSwipe: (dir: number) => void; onTap: () => void }) {
   const [z, setZ] = useState({ s: 1, x: 0, y: 0 })
   const [loaded, setLoaded] = useState(false)
-  const [playLive, setPlayLive] = useState(false)
   const box = useRef<HTMLDivElement>(null)
   const hold = useRef<ReturnType<typeof setTimeout> | null>(null)
   const live = item.livePhotoVideoId
   const stopHold = () => { if (hold.current) { clearTimeout(hold.current); hold.current = null } }
   useEffect(() => stopHold, [])
+  // The clip plays over the whole photo, so the Live button shows it unzoomed.
+  useEffect(() => { if (playLive) setZ({ s: 1, x: 0, y: 0 }) }, [playLive])
   const drag = useRef<{ x: number; y: number; ox: number; oy: number; t: number; moved: boolean } | null>(null)
   const pinch = useRef<{ d: number; s: number } | null>(null)
   const ph = placeholder(item.thumbhash)
@@ -191,7 +197,7 @@ function Stage({ item, mime, onSwipe, onTap }: { item: TimelineAsset; mime?: str
     <div ref={box} className="flex size-full touch-none items-center justify-center overflow-hidden"
       onWheel={(e) => { const [x, y] = center(e.clientX, e.clientY); zoomTo(z.s * (e.deltaY < 0 ? 1.2 : 1 / 1.2), x, y) }}
       onDoubleClick={(e) => { const [x, y] = center(e.clientX, e.clientY); zoomTo(z.s > 1 ? 1 : 2.5, x, y) }}
-      onPointerDown={(e) => { if (e.pointerType === 'mouse' && e.button !== 0) return; (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); drag.current = { x: e.clientX, y: e.clientY, ox: z.x, oy: z.y, t: Date.now(), moved: false }; if (live && z.s === 1) hold.current = setTimeout(() => setPlayLive(true), 350) }}
+      onPointerDown={(e) => { if (e.pointerType === 'mouse' && e.button !== 0) return; (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); drag.current = { x: e.clientX, y: e.clientY, ox: z.x, oy: z.y, t: Date.now(), moved: false }; if (live && z.s === 1) hold.current = setTimeout(() => onLive(true), 350) }}
       onPointerMove={(e) => {
         const d = drag.current
         if (!d || pinch.current) return
@@ -217,19 +223,12 @@ function Stage({ item, mime, onSwipe, onTap }: { item: TimelineAsset; mime?: str
         <img src={thumbUrl(item.id, 'preview', v)} alt="" draggable={false} onLoad={() => setLoaded(true)} className="relative size-full object-contain" />
         {showOriginal && <img src={originalUrl(item.id)} alt="" draggable={false} className="absolute inset-0 size-full object-contain" />}
         {live && playLive && (
-          <video src={videoUrl(live)} muted autoPlay playsInline className="absolute inset-0 size-full object-contain"
-            onEnded={() => setPlayLive(false)} onError={() => setPlayLive(false)} />
+          // The motion half is usually an iPhone HEVC .MOV: the player picks the original or the converted stream.
+          <VideoPlayer base={assetUrl(live)} controls={false} muted fill onEnded={() => onLive(false)} onFail={() => onLive(false)}
+            className="pointer-events-none absolute inset-0 size-full" />
         )}
       </div>
       {!loaded && <div className="absolute bottom-6 left-1/2 -translate-x-1/2"><Spinner className="text-white/70" /></div>}
-      {live && (
-        <button aria-label="Play Live Photo" aria-pressed={playLive}
-          className={cx('absolute left-4 top-4 flex items-center gap-1 rounded-full px-2 py-1 text-xs font-medium', playLive ? 'bg-white/90 text-black' : 'bg-black/60 text-white hover:bg-black/80')}
-          onMouseEnter={() => setPlayLive(true)}
-          onClick={(e) => { e.stopPropagation(); setPlayLive(true) }}>
-          <Radio className="size-3.5" />LIVE
-        </button>
-      )}
       {z.s > 1 && (
         <div className="absolute bottom-4 left-1/2 flex -translate-x-1/2 items-center gap-1 rounded-full bg-black/60 px-2 py-1 text-xs">
           <button aria-label="Zoom out" className="p-1" onClick={() => zoomTo(z.s / 1.5)}><ZoomOut className="size-4" /></button>
@@ -241,78 +240,115 @@ function Stage({ item, mime, onSwipe, onTap }: { item: TimelineAsset; mime?: str
   )
 }
 
+type MapConfig = S['MapConfig']
+
 function InfoPanel({ a, loading, onClose, onSaved }: { a?: AssetDetail; loading: boolean; onClose: () => void; onSaved: () => void }) {
   const toast = useToast()
   const [desc, setDesc] = useState(a?.description ?? '')
   const [editDate, setEditDate] = useState(false)
+  const hasGps = a?.latitude != null && a?.longitude != null
+  const mapCfg = useQuery({ queryKey: ['map', 'config'], queryFn: () => ok(api.GET('/api/map/config')), staleTime: 5 * 60_000, enabled: hasGps })
   useEffect(() => { setDesc(a?.description ?? '') }, [a?.id, a?.description])
   const save = async (body: { description?: string | null; takenAt?: string }) => {
     if (!a) return
     try { await ok(api.PATCH('/api/assets/{id}', { params: { path: { id: a.id } }, body })); onSaved() } catch (e) { toast(errMsg(e), 'error') }
   }
-  const exposure = a && [a.fNumber && `ƒ/${a.fNumber}`, a.exposureTime && `${a.exposureTime}s`, a.focalLength && `${a.focalLength}mm`, a.iso && `ISO ${a.iso}`].filter(Boolean).join('  ·  ')
-  const mp = a?.width && a?.height ? ((a.width * a.height) / 1e6).toFixed(1) + 'MP' : null
   const mine = a?.owned !== false
-  const place = a && [a.city, a.state, a.country].filter(Boolean).join(', ')
   return (
     <aside className="absolute inset-0 z-10 w-full overflow-y-auto bg-white text-zinc-900 dark:bg-zinc-900 dark:text-zinc-100 sm:relative sm:w-96 sm:shrink-0">
       <div className="flex items-center gap-2 p-3">
         <button onClick={onClose} aria-label="Close info" className="rounded-full p-2 hover:bg-zinc-100 dark:hover:bg-zinc-800"><X className="size-5" /></button>
         <h2 className="text-lg font-medium">Info</h2>
       </div>
-      {loading || !a ? <div className="flex justify-center p-8"><Spinner /></div> : (
-        <div className="px-5 pb-8">
-          {mine ? (
-            <textarea value={desc} onChange={(e) => setDesc(e.target.value)} onBlur={() => desc !== (a.description ?? '') && save({ description: desc || null })}
-              placeholder="Add a description" rows={2} className="mb-2 w-full resize-none border-b border-zinc-300 bg-transparent py-2 text-sm outline-none focus:border-brand-500 dark:border-zinc-700" />
-          ) : a.description ? <p className="mb-2 py-2 text-sm">{a.description}</p> : null}
-          <div className="text-xs font-medium uppercase tracking-wide text-zinc-500">Details</div>
-          <Row icon={Calendar}>
-            {editDate && mine ? (
-              <input type="datetime-local" step={1} defaultValue={a.takenAt.slice(0, 19)} autoFocus className="input"
-                onBlur={(e) => { setEditDate(false); const v = e.target.value; if (v && v !== a.takenAt.slice(0, 19)) save({ takenAt: v.length === 16 ? v + ':00' : v }) }} />
-            ) : (
-              <button className={cx('text-left', mine && 'hover:underline')} title={mine ? 'Edit date' : undefined} disabled={!mine} onClick={() => setEditDate(true)}>
-                <div>{localDateTime(a.takenAt)}</div>
-                {a.tzOffsetMin != null && <div className="text-xs text-zinc-500">GMT{a.tzOffsetMin >= 0 ? '+' : '-'}{String(Math.floor(Math.abs(a.tzOffsetMin) / 60)).padStart(2, '0')}:{String(Math.abs(a.tzOffsetMin) % 60).padStart(2, '0')}</div>}
-              </button>
+      {loading || !a ? <div className="flex justify-center p-8"><Spinner /></div> : (() => {
+        const when = dateLines(a.takenAt, a.tzOffsetMin)
+        const camera = [a.cameraMake && !(a.cameraModel ?? '').toLowerCase().startsWith(a.cameraMake.toLowerCase()) ? a.cameraMake : null, a.cameraModel].filter(Boolean).join(' ')
+        const exposure = exposureLine(a)
+        const res = a.width && a.height ? `${a.width} × ${a.height}` : null
+        const fileSub = a.type === 'video'
+          ? [res, a.fps && `${Math.round(a.fps)} fps`, duration(a.durationMs)]
+          : [a.width && a.height && `${+((a.width * a.height) / 1e6).toFixed(1)}MP`, res, a.livePhotoVideoId && 'Live Photo']
+        const place = [a.city, a.state, a.country].filter(Boolean).join(', ')
+        const osm = hasGps ? `https://www.openstreetmap.org/?mlat=${a.latitude}&mlon=${a.longitude}#map=15/${a.latitude}/${a.longitude}` : ''
+        const cfg = mapCfg.data as MapConfig | undefined
+        const added = new Date(a.createdAt)
+        return (
+          <div className="px-5 pb-8">
+            {mine ? (
+              <textarea value={desc} onChange={(e) => setDesc(e.target.value)} onBlur={() => desc !== (a.description ?? '') && save({ description: desc || null })}
+                placeholder="Add a description" rows={1} className="mb-4 w-full resize-none border-b border-zinc-300 bg-transparent py-2 text-sm outline-none field-sizing-content focus:border-brand-500 dark:border-zinc-700" />
+            ) : a.description ? <p className="mb-4 py-2 text-sm">{a.description}</p> : null}
+
+            {a.albums.length > 0 && (
+              <section className="mb-4">
+                <h3 className="mb-1 text-sm font-medium">Albums</h3>
+                {a.albums.map((al) => (
+                  <Link key={al.id} to={`/albums/${al.id}`} className="-mx-2 flex items-center gap-3 rounded-lg p-2 hover:bg-zinc-100 dark:hover:bg-zinc-800">
+                    {al.coverAssetId
+                      ? <div className="size-12 shrink-0 overflow-hidden rounded-lg bg-zinc-200 dark:bg-zinc-800"><img src={thumbUrl(al.coverAssetId)} alt="" onError={(e) => { e.currentTarget.style.visibility = 'hidden' }} className="size-full object-cover" /></div>
+                      : <div className="size-12 shrink-0 rounded-lg bg-zinc-200 dark:bg-zinc-800" />}
+                    <div className="min-w-0">
+                      <div className="truncate text-sm">{al.title || 'Untitled album'}</div>
+                      <Sub>{[`${al.assetCount.toLocaleString()} item${al.assetCount === 1 ? '' : 's'}`, rangeLabel(al.startDate, al.endDate)].filter(Boolean).join(' · ')}</Sub>
+                    </div>
+                  </Link>
+                ))}
+              </section>
             )}
-          </Row>
-          {!mine && a.ownerName && <Row icon={User}><div>Shared by {a.ownerName}</div><div className="text-xs text-zinc-500">You can view and download this, but only {a.ownerName} can change it.</div></Row>}
-          {a.edits && (
-            <Row icon={Pencil}>
-              <div>Edited</div>
-              <div className="text-xs text-zinc-500">The original file is kept unchanged. <a href={editedUrl(a.id)} download className="text-brand-600 hover:underline dark:text-brand-400">Download edited copy</a></div>
+
+            <h3 className="text-sm font-medium">Details</h3>
+            <Row icon={Calendar} action={mine && !editDate && (
+              <button onClick={() => setEditDate(true)} title="Edit date and time" aria-label="Edit date and time" className="-m-1.5 self-start rounded-full p-1.5 text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800"><Pencil className="size-4" /></button>
+            )}>
+              {editDate && mine ? (
+                <input type="datetime-local" step={1} defaultValue={a.takenAt.slice(0, 19)} autoFocus className="input"
+                  onBlur={(e) => { setEditDate(false); const v = e.target.value; if (v && v !== a.takenAt.slice(0, 19)) save({ takenAt: v.length === 16 ? v + ':00' : v }) }} />
+              ) : (
+                <><div>{when.title}</div><Sub>{when.sub}</Sub></>
+              )}
             </Row>
-          )}
-          <Row icon={FileImage}>
-            <div className="break-all">{a.originalFilename}</div>
-            <div className="text-xs text-zinc-500">{[mp, a.width && a.height && `${a.width} × ${a.height}`, bytes(a.sizeBytes)].filter(Boolean).join('  ·  ')}</div>
-          </Row>
-          {(a.cameraMake || a.cameraModel) && (
-            <Row icon={Camera}>
-              <div>{[a.cameraMake, a.cameraModel].filter(Boolean).join(' ')}</div>
-              {a.lensModel && <div className="text-xs text-zinc-500">{a.lensModel}</div>}
-              {exposure && <div className="text-xs text-zinc-500">{exposure}</div>}
+            {!mine && a.ownerName && <Row icon={User}><div>Shared by {a.ownerName}</div><Sub>You can view and download this, but only {a.ownerName} can change it.</Sub></Row>}
+            {(camera || exposure) && (
+              <Row icon={Aperture}>
+                <div title={a.lensModel ?? undefined}>{camera || 'Camera'}</div>
+                {exposure && <Sub><span className="whitespace-pre-wrap">{exposure}</span></Sub>}
+              </Row>
+            )}
+            <Row icon={a.type === 'video' ? FileVideo : FileImage}>
+              <div className="break-all">{a.originalFilename}</div>
+              <Sub><span className="whitespace-pre-wrap">{fileSub.filter(Boolean).join('  ')}</span></Sub>
             </Row>
-          )}
-          {a.latitude != null && a.longitude != null && (
-            <Row icon={MapPin}>
-              {place && <div>{place}</div>}
-              <a className="text-brand-600 hover:underline dark:text-brand-400" target="_blank" rel="noreferrer" href={`https://www.openstreetmap.org/?mlat=${a.latitude}&mlon=${a.longitude}#map=15/${a.latitude}/${a.longitude}`}>
-                <span className={cx(place && 'text-xs')}>{a.latitude.toFixed(5)}, {a.longitude.toFixed(5)}</span>
-              </a>
-              {!place && <div className="text-xs text-zinc-500">Opens OpenStreetMap</div>}
+            {a.edits && (
+              <Row icon={Pencil}>
+                <div>Edited</div>
+                <Sub>The original file is kept unchanged. <a href={editedUrl(a.id)} download className="text-brand-600 hover:underline dark:text-brand-400">Download edited copy</a></Sub>
+              </Row>
+            )}
+            <Row icon={Upload}>
+              <div>Uploaded {shortDate(added)}</div>
+              <Sub>{added.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}{!mine && a.ownerName ? ` by ${a.ownerName}` : ''}</Sub>
             </Row>
-          )}
-          {mine && <AssetPeople assetId={a.id} onChanged={onSaved} />}
-          {a.albums.length > 0 && (
-            <Row icon={Images}>
-              {a.albums.map((al) => <Link key={al.id} to={`/albums/${al.id}`} className="block text-brand-600 hover:underline dark:text-brand-400">{al.title || 'Untitled album'}</Link>)}
+            <Row icon={HardDrive}>
+              <div>On your server ({bytes(a.sizeBytes)})</div>
+              <Sub>Original quality</Sub>
             </Row>
-          )}
-        </div>
-      )}
+            {hasGps && (
+              <>
+                <Row icon={MapPin}>
+                  <a href={osm} target="_blank" rel="noreferrer" className="hover:underline">{place || 'Location'}</a>
+                  <Sub>{a.latitude!.toFixed(5)}, {a.longitude!.toFixed(5)}</Sub>
+                </Row>
+                {cfg?.enabled && (
+                  <Suspense fallback={<div className="h-48 rounded-xl bg-zinc-100 dark:bg-zinc-800" />}>
+                    <MiniMap lat={a.latitude!} lon={a.longitude!} tileUrl={cfg.tileUrl} attribution={cfg.attribution} href={osm} />
+                  </Suspense>
+                )}
+              </>
+            )}
+            {mine && <div className="mt-4"><AssetPeople assetId={a.id} onChanged={onSaved} /></div>}
+          </div>
+        )
+      })()}
     </aside>
   )
 }
@@ -326,6 +362,44 @@ function IconBtn({ icon: I, label, onClick, active, href }: { icon: typeof X; la
     : <button title={label} aria-label={label} onClick={onClick} className={cls}><I className={cx('size-5', active && I === Heart && 'fill-current')} /></button>
 }
 
-function Row({ icon: I, children }: { icon: typeof X; children: React.ReactNode }) {
-  return <div className="flex gap-4 py-3"><I className="mt-0.5 size-5 shrink-0 text-zinc-400" /><div className="min-w-0 flex-1 text-sm">{children}</div></div>
+function Row({ icon: I, children, action }: { icon: typeof X; children: React.ReactNode; action?: React.ReactNode }) {
+  return (
+    <div className="flex gap-4 py-3">
+      <I className="mt-0.5 size-5 shrink-0 text-zinc-500 dark:text-zinc-400" />
+      <div className="min-w-0 flex-1 text-sm">{children}</div>
+      {action}
+    </div>
+  )
+}
+const Sub = ({ children }: { children: React.ReactNode }) => <div className="text-xs text-zinc-500 dark:text-zinc-400">{children}</div>
+
+const gmt = (tz: number) => `GMT${tz >= 0 ? '+' : '-'}${String(Math.floor(Math.abs(tz) / 60)).padStart(2, '0')}:${String(Math.abs(tz) % 60).padStart(2, '0')}`
+const sameYear = (d: Date) => d.getFullYear() === new Date().getFullYear()
+const shortDate = (d: Date, year = !sameYear(d)) => d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', ...(year ? { year: 'numeric' } : {}) })
+
+/** "Dec 30" and "Today, 8:38 PM GMT-08:00", like Google Photos. */
+function dateLines(takenAt: string, tz: number | null) {
+  const d = parseLocal(takenAt)
+  const day = new Date(d); day.setHours(0, 0, 0, 0)
+  const today = new Date(); today.setHours(0, 0, 0, 0)
+  const diff = Math.round((today.getTime() - day.getTime()) / 86400000)
+  const rel = diff === 0 ? 'Today' : diff === 1 ? 'Yesterday' : d.toLocaleDateString(undefined, { weekday: 'short' })
+  const time = d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+  return { title: shortDate(d), sub: `${rel}, ${time}${tz != null ? ` ${gmt(tz)}` : ''}` }
+}
+
+/** "Dec 29 – 30", "Nov 2 – Dec 30", "Dec 30, 2025 – Jan 2, 2026". */
+function rangeLabel(start: string | null, end: string | null) {
+  if (!start || !end) return null
+  const a = parseLocal(start), b = parseLocal(end)
+  const years = a.getFullYear() !== b.getFullYear() || !sameYear(b)
+  if (a.toDateString() === b.toDateString()) return shortDate(a, years)
+  if (!years && a.getMonth() === b.getMonth()) return `${shortDate(a)} – ${b.getDate()}`
+  return `${shortDate(a, years)} – ${shortDate(b, years)}`
+}
+
+/** "ƒ/1.78  1/30  6.765mm  ISO1000" */
+function exposureLine(a: Pick<AssetDetail, 'fNumber' | 'exposureTime' | 'focalLength' | 'iso'>) {
+  const t = a.exposureTime && (a.exposureTime.includes('/') ? a.exposureTime : `${a.exposureTime}s`)
+  return [a.fNumber && `ƒ/${+a.fNumber.toFixed(2)}`, t, a.focalLength && `${+a.focalLength.toFixed(3)}mm`, a.iso && `ISO${a.iso}`].filter(Boolean).join('  ')
 }

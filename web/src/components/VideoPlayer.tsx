@@ -214,8 +214,13 @@ function Player({ base, poster, downloadUrl, autoPlay = true, muted, controls = 
   const qualities = info?.stream.available ? info.stream.qualities : []
   const shown = mode?.kind === 'original' ? 'Original' : mode?.level === 'auto' ? `Auto${current ? ` (${current})` : ''}` : `${mode?.level}p`
 
+  // `absolute`/`fixed` from the caller (the Live Photo overlay) must win over our own `relative` default:
+  // Tailwind emits `.relative` after `.absolute` in its stylesheet, so having both on one element is not a
+  // tie broken by class order on the element, it is decided by that stylesheet order, and `.relative` always
+  // wins. The video then never gets the full-size overlay it was positioned for (still loads, never shows).
+  const positioned = /\b(?:absolute|fixed|sticky)\b/.test(className ?? '')
   return (
-    <div className={cx('relative flex items-center justify-center', className)}>
+    <div className={cx(positioned ? '' : 'relative', 'flex items-center justify-center', className)}>
       {error ? (
         <div className="text-center text-sm text-zinc-300">
           <p>{error}</p>

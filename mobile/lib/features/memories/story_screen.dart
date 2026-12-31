@@ -9,6 +9,7 @@ import '../../api/models.g.dart';
 import '../../core/session.dart';
 import '../../core/theme.dart';
 import '../../widgets/px_image.dart';
+import '../viewer/video_source.dart';
 import '../viewer/viewer_screen.dart';
 import 'memories_controller.dart';
 import 'memories_strip.dart';
@@ -91,18 +92,29 @@ class _StoryScreenState extends ConsumerState<StoryScreen> with SingleTickerProv
     _progress.forward(from: 0);
     if (_paused) _progress.stop();
     if (a.type != 'video') return;
-    final c = VideoPlayerController.networkUrl(
-      ref.read(apiProvider).getAssetsByIdVideoUrl(a.id),
-      httpHeaders: ref.read(authHeadersProvider),
-      videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
-    );
+    _openVideo(a.id);
+  }
+
+  Future<void> _openVideo(String id) async {
+    final src = await resolveVideo(ref.read(apiProvider), id);
+    if (!mounted || _asset?.id != id || _video != null) return;
+    _playSource(id, src);
+  }
+
+  void _playSource(String id, VideoSource src) {
+    final c = src.controller(ref.read(authHeadersProvider), options: VideoPlayerOptions(mixWithOthers: true));
     _video = c;
     c.initialize().then((_) async {
       if (!mounted || _video != c) return;
       await c.setVolume(0);
       if (!_paused) await c.play();
       if (mounted && _video == c) setState(() {});
-    }, onError: (_) {});
+    }, onError: (_) {
+      final f = src.fallback;
+      if (!mounted || _video != c || f == null) return;
+      _dropVideo();
+      _playSource(id, f);
+    });
   }
 
   void _dropVideo() {

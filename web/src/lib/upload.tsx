@@ -13,7 +13,8 @@ export const useUploads = () => useContext(UploadCtx)
 const ACCEPT = /^(image|video)\//
 const EXT = /\.(jpe?g|png|gif|webp|avif|heic|heif|tiff?|bmp|dng|cr2|cr3|nef|arw|orf|rw2|raf|srw|pef|mp4|mov|m4v|3gp|mkv|webm|avi|mts|m2ts)$/i
 export const isMedia = (f: File) => ACCEPT.test(f.type) || EXT.test(f.name)
-const CONCURRENCY = 3
+/** Files sent at the same time. Browsers allow 6 connections per server; the rest stay free for thumbnails. */
+const CONCURRENCY = 4
 
 type Result = { id: string; duplicate: boolean }
 export class UploadError extends Error { constructor(public status: number, public code: string, message: string, public details?: any) { super(message) } }
@@ -43,14 +44,25 @@ function friendly(status: number, code: string | undefined, msg: string | undefi
   return msg ?? `Upload failed (${status})`
 }
 
-/** Small files: one request. */
-const sendWhole = (file: File, onProgress: (loaded: number) => void): Promise<Result> =>
-  xhr('POST', '/api/assets', file, {
-    'content-type': file.type || 'application/octet-stream',
-    'x-filename': encodeURIComponent(file.name),
-    'x-file-modified': String(file.lastModified),
-    'x-timezone-offset': String(-new Date().getTimezoneOffset()),
-  }, onProgress)
+/** Small files: one request. A dropped connection or a busy server is retried a few times instead of failing the file. */
+async function sendWhole(file: File, onProgress: (loaded: number) => void): Promise<Result> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await xhr('POST', '/api/assets', file, {
+        'content-type': file.type || 'application/octet-stream',
+        'x-filename': encodeURIComponent(file.name),
+        'x-file-modified': String(file.lastModified),
+        'x-timezone-offset': String(-new Date().getTimezoneOffset()),
+      }, onProgress)
+    } catch (e) {
+      const err = e as UploadError
+      const transient = err.status === 0 || err.status === 502 || err.status === 504 || (err.status === 503 && err.code !== 'VAULT_SEALED')
+      if (!transient || attempt >= 3) throw err
+      onProgress(0)
+      await wait(2000 * 2 ** attempt)
+    }
+  }
+}
 
 /**
  * Big files (long videos, huge RAW photos): resumable upload in pieces. Each piece is a normal-sized
@@ -135,7 +147,10 @@ export function UploadProvider({ children }: { children: ReactNode }) {
       const job = queue.current.shift()!
       running.current++
       patch(job.key, { state: 'uploading' })
-      send(job.file, (loaded) => patch(job.key, { loaded }))
+      // Progress events come many times a second per file; redrawing a list of thousands that often slows
+      // the whole tab (and with it the upload), so the bar moves at most five times a second.
+      let last = 0
+      send(job.file, (loaded) => { const now = performance.now(); if (now - last > 200) { last = now; patch(job.key, { loaded }) } })
         .then(async (r) => {
           patch(job.key, { state: r.duplicate ? 'duplicate' : 'done', loaded: job.file.size, assetId: r.id })
           if (job.albumId) await api.POST('/api/albums/{id}/assets', { params: { path: { id: job.albumId } }, body: { ids: [r.id] } })

@@ -46,13 +46,16 @@ export const thumbVer = (a: { status: string; editedAt?: string | null }) => a.s
 /** Full-size JPEG with the edits applied (only for edited photos). */
 export const editedUrl = (id: string) => `/api/assets/${id}/edited`
 export const originalUrl = (id: string, download = false) => `/api/assets/${id}/original${download ? '?download=1' : ''}`
-/** Browser-friendly playback: the transcoded copy when there is one, else the original. */
+/** The video file as stored (Live Photo motion halves play this directly). Full videos go through VideoPlayer. */
 export const videoUrl = (id: string) => `/api/assets/${id}/video`
+/** Base URL of an asset, for VideoPlayer (which adds /playback, /video and /stream/...). */
+export const assetUrl = (id: string) => `/api/assets/${id}`
 
 /** Public share-link URLs (no sign-in; the unlock cookie covers password-protected links). */
 export const sharedUrl = {
   thumb: (token: string, id: string, size: 'thumb' | 'preview' = 'thumb') => `/api/shared/${token}/assets/${id}/thumbnail?size=${size}`,
   video: (token: string, id: string) => `/api/shared/${token}/assets/${id}/video`,
+  asset: (token: string, id: string) => `/api/shared/${token}/assets/${id}`,
   original: (token: string, id: string, download = false) => `/api/shared/${token}/assets/${id}/original${download ? '?download=1' : ''}`,
   download: (token: string) => `/api/shared/${token}/download`,
 }

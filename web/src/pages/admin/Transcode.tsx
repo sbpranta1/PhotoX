@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Cpu, FlaskConical, Info, MonitorPlay, RefreshCw, RotateCcw } from 'lucide-react'
+import { Cpu, FlaskConical, Info, MonitorPlay, RefreshCw, Trash2 } from 'lucide-react'
 import { api, ok, type Settings, type TranscodeHardware } from '../../api/client'
 import { errMsg, useToast } from '../../lib/toast'
 import { Badge, Button, Field, Input, PageSpinner, Section, Spinner, Switch, confirm, cx } from '../../components/ui'
@@ -20,10 +20,10 @@ const ACCEL: { v: T['accel']; label: string; hint: string }[] = [
 const needsDevice = (a: T['accel']) => a === 'vaapi' || a === 'qsv' || a === 'v4l2m2m'
 
 const POLICY: { v: T['policy']; label: string; hint: string }[] = [
-  { v: 'optimal', label: 'When needed or too large (recommended)', hint: 'Makes a copy when the browser can\'t play the original, or when it is bigger than the target resolution or bitrate. Originals are never changed.' },
-  { v: 'required', label: 'Only when the browser can\'t play it', hint: 'For example HEVC from iPhones, 10-bit video, MKV/AVI files. Large but playable files are streamed as they are.' },
-  { v: 'all', label: 'Every video', hint: 'Always make a streaming copy. Uses the most disk space and GPU time.' },
-  { v: 'disabled', label: 'Never', hint: 'Always stream originals. Some videos won\'t play in some browsers.' },
+  { v: 'required', label: 'Only when needed (recommended)', hint: 'The original plays as it is. It is converted while someone watches only if their device can\'t play it (for example MKV/AVI, or HEVC on Firefox) or their connection is too slow for it.' },
+  { v: 'optimal', label: 'When needed or larger than the target', hint: 'Like "Only when needed", and videos bigger than the target resolution or bitrate are also converted while watching. Saves data on phones; costs GPU time.' },
+  { v: 'all', label: 'Always while watching', hint: 'Every video is converted while it plays. Uses the most GPU time.' },
+  { v: 'disabled', label: 'Never', hint: 'Always play originals. Some videos won\'t play on some devices, and slow connections get no smaller version.' },
 ]
 
 export function AdminTranscode() {
@@ -45,7 +45,6 @@ export function AdminTranscode() {
   const audioErr = !/^\d+[kK]$/.test(t.audioBitrate) ? 'Use a value like 128k' : null
   const accel = ACCEL.find((a) => a.v === t.accel) ?? ACCEL[0]
   const policy = POLICY.find((p) => p.v === t.policy) ?? POLICY[0]
-  const hevc10 = t.accel === 'vaapi' && t.videoCodec === 'hevc'
 
   const doSave = async () => { setBusy('save'); await save({ transcode: t }); setBusy(null) }
   const runTest = async () => {
@@ -53,10 +52,10 @@ export function AdminTranscode() {
     try { setTest(await ok(api.POST('/api/admin/transcode/test', { body: t }))) } catch (e) { toast(errMsg(e), 'error') }
     setBusy(null)
   }
-  const reencode = async () => {
-    if (!(await confirm({ title: 'Re-encode all videos?', body: 'Every video gets a new streaming copy with the saved settings. Originals are not touched. On a big library this keeps the GPU busy for a while.', confirm: 'Re-encode' }))) return
+  const clearCopies = async () => {
+    if (!(await confirm({ title: 'Delete converted copies?', body: 'Older versions of PhotoX stored a converted copy of every video. They are not needed any more: videos are now converted while watching. Originals are not touched.', confirm: 'Delete copies' }))) return
     setBusy('re')
-    try { const r = await ok(api.POST('/api/admin/jobs/reprocess', { body: { scope: 'transcode' } })); toast(`${r.affected} video${r.affected === 1 ? '' : 's'} queued`); qc.invalidateQueries({ queryKey: ['admin', 'jobs'] }) } catch (e) { toast(errMsg(e), 'error') }
+    try { const r = await ok(api.POST('/api/admin/jobs/reprocess', { body: { scope: 'clear-encoded' } })); toast(r.affected ? `Deleted ${r.affected} converted cop${r.affected === 1 ? 'y' : 'ies'}` : 'No converted copies to delete'); qc.invalidateQueries({ queryKey: ['admin'] }) } catch (e) { toast(errMsg(e), 'error') }
     setBusy(null)
   }
   const useRyzen = () => { setT({ ...t, accel: 'vaapi', device: '/dev/dri/renderD128', videoCodec: 'h264', hwDecode: true, fallbackToSoftware: true }); setTest(null) }
@@ -105,12 +104,12 @@ export function AdminTranscode() {
 
       <DetectedHardware hw={hw.data} loading={hw.isPending} error={hw.error} />
 
-      <Section title="When to convert" description="PhotoX always keeps your original file. A converted copy is only used for smooth playback in the browser and apps.">
+      <Section title="When to convert" description="Nothing is converted at upload. A video is converted only while someone watches it, and only when needed. Your original file is always kept as it is.">
         <div className="grid gap-4 md:grid-cols-2">
           <Field label="Convert videos" hint={policy.hint}>
             <select className="input" value={t.policy} onChange={(e) => set('policy', e.target.value as T['policy'])}>{POLICY.map((p) => <option key={p.v} value={p.v}>{p.label}</option>)}</select>
           </Field>
-          <Field label="Parallel conversions" hint="How many videos convert at once. 1 is right for an iGPU; 2 can help on a dedicated GPU.">
+          <Field label="Parallel conversions" hint="Videos converting at the same time (one per person watching). 1 suits an iGPU; 2 to 4 suit a dedicated GPU.">
             <select className="input" value={t.concurrency} onChange={(e) => set('concurrency', Number(e.target.value))}>{[1, 2, 3, 4].map((n) => <option key={n}>{n}</option>)}</select>
           </Field>
         </div>
@@ -118,12 +117,10 @@ export function AdminTranscode() {
 
       <Section title="Output quality">
         <div className="grid gap-4 md:grid-cols-3">
-          <Field label="Video codec" hint={hevc10 ? 'HEVC is smaller but not every browser plays it (Firefox on Linux does not). H.264 is the safe choice.' : 'H.264 plays everywhere. HEVC is about 30% smaller but has weaker browser support.'}>
-            <select className="input" value={t.videoCodec} onChange={(e) => set('videoCodec', e.target.value as T['videoCodec'])}>
-              <option value="h264">H.264 (best compatibility)</option><option value="hevc">HEVC / H.265 (smaller)</option>
-            </select>
+          <Field label="Video codec" hint="Converted streams always use H.264, which every browser and phone plays.">
+            <Input value="H.264" disabled />
           </Field>
-          <Field label="Target resolution" hint="Videos bigger than this are scaled down. Smaller ones are never scaled up.">
+          <Field label="Target resolution" hint="Best quality offered when converting. Viewers also get up to three lower ones for slow connections. Never scaled up.">
             <select className="input" value={t.resolution} onChange={(e) => set('resolution', e.target.value as T['resolution'])}>
               {(['480', '720', '1080', '1440', '2160'] as const).map((r) => <option key={r} value={r}>{r === '2160' ? '4K (2160p)' : `${r}p`}</option>)}
               <option value="original">Keep original size</option>
@@ -132,7 +129,7 @@ export function AdminTranscode() {
           <Field label={`Quality (CRF / QP): ${t.quality}`} hint="Lower is better quality and bigger files. 23 is a good default; 18 is near-lossless.">
             <input type="range" min={15} max={35} value={t.quality} onChange={(e) => set('quality', Number(e.target.value))} className="mt-2.5 w-full accent-brand-500" />
           </Field>
-          <Field label="Maximum bitrate" hint={bitrateErr ?? 'Optional cap, e.g. 8M. Empty means no cap. With "When needed or too large", videos far above it are converted.'}>
+          <Field label="Maximum bitrate" hint={bitrateErr ?? 'Optional cap for converted streams, e.g. 8M. Empty means no cap. With "larger than the target", originals far above it are converted while watching.'}>
             <Input value={t.maxBitrate} placeholder="No cap" onChange={(e) => set('maxBitrate', e.target.value.trim())} aria-invalid={!!bitrateErr} />
           </Field>
           <Field label="Audio bitrate" hint={audioErr ?? 'AAC stereo. 128k is plenty for phone videos.'}>
@@ -162,13 +159,13 @@ export function AdminTranscode() {
       </Section>
 
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <Button variant="ghost" onClick={reencode} loading={busy === 're'} disabled={dirty}><RotateCcw className="size-4" />Re-encode all videos</Button>
+        <Button variant="ghost" onClick={clearCopies} loading={busy === 're'}><Trash2 className="size-4" />Delete converted copies</Button>
         <div className="flex gap-2">
           {dirty && <Button variant="ghost" onClick={() => { reset(); setTest(null) }}>Discard</Button>}
           <Button variant="primary" onClick={doSave} loading={busy === 'save'} disabled={!dirty || !!bitrateErr || !!audioErr}>Save changes</Button>
         </div>
       </div>
-      {dirty && <p className="-mt-3 text-right text-xs text-zinc-500">New settings apply to videos uploaded after you save. Use "Re-encode all videos" to redo existing ones.</p>}
+      {dirty && <p className="-mt-3 text-right text-xs text-zinc-500">Changes apply right away, including to videos already uploaded. Someone watching now switches over within a few seconds.</p>}
     </>
   )
 }

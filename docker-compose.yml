@@ -72,7 +72,7 @@ services:
       #   - ${PHOTOX_ROOT:-/srv/photox}/import:/data/import:ro
       # Optional: SSH key (and known_hosts) for SFTP backups, owned by 1000:1000.
       #   - ${PHOTOX_ROOT:-/srv/photox}/ssh:/home/photox/.ssh:ro
-    # GPU for hardware video transcoding (Admin > Video & GPU). Passes the render
+    # GPU for converting videos while they are watched (Admin > Video & GPU). Passes the render
     # devices (e.g. /dev/dri/renderD128 on a Ryzen 5 3400G) into the container and adds
     # the host's render/video group IDs so ffmpeg may open them. Find the IDs with
     #   getent group render video
@@ -88,8 +88,8 @@ services:
     # The host folders must belong to 1000:1000 (README step "Folders").
     read_only: true
     tmpfs:
-      # RAM is only used while a video is being converted. The converted copy of your largest video
-      # must fit (a 5 GB 4K clip usually becomes 0.5-2 GB at 1080p). 4g suits a 16 GB machine.
+      # RAM for temporary files: pieces of videos converted while someone watches (about 50-300 MB
+      # per viewer) and short-lived work files, so no plain video hits the disk. 4g suits a 16 GB machine.
       - /tmp:size=${PHOTOX_TMPFS_SIZE:-4g},mode=1777,noexec,nosuid,nodev
     security_opt: ["no-new-privileges:true"]
     cap_drop: [ALL]

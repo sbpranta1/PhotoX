@@ -19,6 +19,7 @@ import '../timeline/timeline_controller.dart';
 import '../timeline/timeline_parts.dart';
 import 'info_sheet.dart';
 import 'video_controls.dart';
+import 'video_source.dart';
 import 'viewer_page.dart';
 
 Object heroTagFor(String sourceId, String assetId) => 'px:$sourceId:$assetId';
@@ -121,6 +122,8 @@ class _ViewerScreenState extends ConsumerState<ViewerScreen> with SingleTickerPr
   VideoPlayerController? _video;
   String? _videoId;
   Timer? _videoTimer;
+  Timer? _stallTimer;
+  VideoSource? _videoSource;
   bool _muted = false;
   bool _wake = false;
 
@@ -204,23 +207,59 @@ class _ViewerScreenState extends ConsumerState<ViewerScreen> with SingleTickerPr
     _videoTimer = Timer(now ? Duration.zero : const Duration(milliseconds: 180), () => _startVideo(want));
   }
 
-  void _startVideo(String id) {
+  Future<void> _startVideo(String id) async {
     if (!mounted || _videoId != id) return;
-    final c = VideoPlayerController.networkUrl(ref.read(apiProvider).getAssetsByIdVideoUrl(id), httpHeaders: ref.read(authHeadersProvider));
+    final src = await resolveVideo(ref.read(apiProvider), id);
+    if (!mounted || _videoId != id) return;
+    _openSource(id, src, Duration.zero);
+  }
+
+  /// Plays [src]; if the original cannot be decoded, or stalls for a long time
+  /// on a slow connection, switches to the converted stream at the same spot.
+  void _openSource(String id, VideoSource src, Duration at) {
+    final c = src.controller(ref.read(authHeadersProvider));
     c.addListener(_onVideoValue);
+    final old = _video;
+    old?.removeListener(_onVideoValue);
+    _stallTimer?.cancel();
+    _stallTimer = null;
+    _videoSource = src;
     setState(() => _video = c);
+    // Let the player widget switch to the new controller before freeing the old one.
+    if (old != null) WidgetsBinding.instance.addPostFrameCallback((_) => old.dispose());
     c
         .initialize()
         .then((_) async {
           if (_video != c || !mounted) return;
           await c.setVolume(_muted ? 0 : 1);
+          if (at > Duration.zero) await c.seekTo(at);
           if (_video != c || !mounted) return;
           setState(() {});
           await c.play();
         })
         .catchError((_) {
-          if (_video == c && mounted) setState(() {});
+          if (_video != c || !mounted) return;
+          final f = src.fallback;
+          if (f != null) return _openSource(id, f, at);
+          setState(() {});
         });
+  }
+
+  void _watchStall() {
+    final c = _video;
+    final f = _videoSource?.fallback;
+    if (c == null || f == null || !c.value.isInitialized) return;
+    if (c.value.isBuffering && c.value.isPlaying) {
+      _stallTimer ??= Timer(const Duration(seconds: 7), () {
+        _stallTimer = null;
+        final id = _videoId;
+        if (!mounted || _video != c || id == null || !c.value.isBuffering) return;
+        _openSource(id, f, c.value.position);
+      });
+    } else {
+      _stallTimer?.cancel();
+      _stallTimer = null;
+    }
   }
 
   void _retryVideo() {
@@ -234,6 +273,9 @@ class _ViewerScreenState extends ConsumerState<ViewerScreen> with SingleTickerPr
   void _dropVideo() {
     _videoTimer?.cancel();
     _videoTimer = null;
+    _stallTimer?.cancel();
+    _stallTimer = null;
+    _videoSource = null;
     final c = _video;
     _video = null;
     _videoId = null;
@@ -244,7 +286,10 @@ class _ViewerScreenState extends ConsumerState<ViewerScreen> with SingleTickerPr
     _keepAwake(false);
   }
 
-  void _onVideoValue() => _keepAwake(_video?.value.isPlaying ?? false);
+  void _onVideoValue() {
+    _keepAwake(_video?.value.isPlaying ?? false);
+    _watchStall();
+  }
 
   /// The screen stays on while a video plays.
   void _keepAwake(bool on) {

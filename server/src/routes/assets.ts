@@ -26,6 +26,7 @@ import { applyEdits, EditsSchema, isIdentity } from '../media/edits'
 import { autoEnhance, imageStats } from '../media/editmath'
 import { hit } from '../lib/ratelimit'
 import { assetDto, AssetSchema, body, errors, IdParam, json, OkSchema, secured } from './schemas'
+import { masterResponse, PlaybackSchema, playbackJson, playlistResponse, segmentResponse, StreamParams, StreamQuery, streamFileResponse } from './streaming'
 
 export const assetRoutes = router()
 assetRoutes.use('/assets', requireUser)
@@ -273,12 +274,36 @@ assetRoutes.openapi(createRoute({
 
 assetRoutes.openapi(createRoute({
   method: 'get', path: '/assets/{id}/video', tags, security: secured,
-  summary: 'Video for playback: the browser-friendly MP4 when one was made, else the original (supports Range)',
+  summary: 'The video file as stored, for players that can play it (supports Range). Use /playback to decide between this and the converted stream.',
   request: { params: IdParam }, responses: { 200: { description: 'Video' }, 206: { description: 'Partial content' }, ...errors },
 }), async (c) => {
   const a = await getViewableAsset(c, c.req.valid('param').id)
   if (a.type !== 'video') fail(400, 'NOT_A_VIDEO', 'This item is a photo')
   return servePlayback(c, a)
+})
+
+assetRoutes.openapi(createRoute({
+  method: 'get', path: '/assets/{id}/playback', tags, security: secured,
+  summary: 'How to play a video: the original as it is, or a stream converted while watching (when the device cannot play it or the connection is slow)',
+  request: { params: IdParam }, responses: { 200: json(PlaybackSchema), ...errors },
+}), async (c) => {
+  const a = await getViewableAsset(c, c.req.valid('param').id)
+  return playbackJson(c, a, `/api/assets/${a.id}`)
+})
+
+assetRoutes.openapi(createRoute({
+  method: 'get', path: '/assets/{id}/stream/master.m3u8', tags, security: secured,
+  summary: 'HLS master playlist (one entry per quality). Converted on the fly with the current video settings.',
+  request: { params: IdParam }, responses: { ...playlistResponse, ...errors },
+}), async (c) => masterResponse(await getViewableAsset(c, c.req.valid('param').id)))
+
+assetRoutes.openapi(createRoute({
+  method: 'get', path: '/assets/{id}/stream/{q}/{file}', tags, security: secured,
+  summary: 'HLS playlist ("index.m3u8") or segment ("{n}.ts") of one quality. 503 STREAM_BUSY means try again shortly.',
+  request: { params: IdParam.merge(StreamParams), query: StreamQuery }, responses: { ...playlistResponse, ...segmentResponse, ...errors },
+}), async (c) => {
+  const p = c.req.valid('param')
+  return streamFileResponse(await getViewableAsset(c, p.id), p.q, p.file, c.req.valid('query').v)
 })
 
 // ---------- Edits (non-destructive) ----------
@@ -363,7 +388,7 @@ assetRoutes.openapi(createRoute({
   } })
 })
 
-/** Shared by the signed-in and public-link endpoints. */
+/** Shared by the signed-in and public-link endpoints. A copy made by an older version is used while it exists. */
 export async function servePlayback(c: Ctx, a: Asset) {
   const loc = await getLocation(a.storageLocationId)
   if (a.encodedVideoPath) {

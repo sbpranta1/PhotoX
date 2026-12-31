@@ -17,6 +17,7 @@ import { router } from '../lib/router'
 import { getSettings } from '../lib/settings'
 import { absPath, getLocation } from '../lib/storage'
 import { servePlayback } from './assets'
+import { masterResponse, PlaybackSchema, playbackJson, playlistResponse, segmentResponse, StreamParams, StreamQuery, streamFileResponse } from './streaming'
 import { body, errors, IdParam, isoLocal, json, OkSchema, secured } from './schemas'
 import { TimelineAsset } from './timeline'
 import { derivativeFor } from '../media/process'
@@ -278,6 +279,34 @@ sharedRoutes.openapi(createRoute({
   const a = await linkVideo(link, p.id)
   if (a.type !== 'video') fail(400, 'NOT_A_VIDEO', 'This item is a photo')
   return servePlayback(c, a)
+})
+
+sharedRoutes.openapi(createRoute({
+  method: 'get', path: '/shared/{token}/assets/{id}/playback', tags: ptags, summary: 'How to play a shared video (see /assets/{id}/playback)',
+  request: { params: TokenParam.merge(IdParam) }, responses: { 200: json(PlaybackSchema), ...errors },
+}), async (c) => {
+  const p = c.req.valid('param')
+  const { link } = await resolve(c, p.token)
+  const a = await linkVideo(link, p.id)
+  return playbackJson(c, a, `/api/shared/${p.token}/assets/${a.id}`)
+})
+
+sharedRoutes.openapi(createRoute({
+  method: 'get', path: '/shared/{token}/assets/{id}/stream/master.m3u8', tags: ptags, summary: 'HLS master playlist of a shared video',
+  request: { params: TokenParam.merge(IdParam) }, responses: { ...playlistResponse, ...errors },
+}), async (c) => {
+  const p = c.req.valid('param')
+  const { link } = await resolve(c, p.token)
+  return masterResponse(await linkVideo(link, p.id))
+})
+
+sharedRoutes.openapi(createRoute({
+  method: 'get', path: '/shared/{token}/assets/{id}/stream/{q}/{file}', tags: ptags, summary: 'HLS playlist or segment of a shared video',
+  request: { params: TokenParam.merge(IdParam).merge(StreamParams), query: StreamQuery }, responses: { ...playlistResponse, ...segmentResponse, ...errors },
+}), async (c) => {
+  const p = c.req.valid('param')
+  const { link } = await resolve(c, p.token)
+  return streamFileResponse(await linkVideo(link, p.id), p.q, p.file, c.req.valid('query').v)
 })
 
 sharedRoutes.openapi(createRoute({

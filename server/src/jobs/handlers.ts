@@ -13,7 +13,6 @@ import { allowPlaintext, storedSize } from '../lib/stored'
 import { backfillLivePhotos } from './livephotos'
 import { withMotionHalves } from '../media/live'
 import { hashAsset, markFailed, processAsset } from '../media/process'
-import { transcodeAsset } from '../media/video'
 import { backfillPlaces, downloadDataset } from '../media/geocode'
 import { backfillFaces, clusterUnassigned, detectFacesForAsset, facesReady, pruneEmptyPeople, removeFacesOfAssets } from '../media/faces'
 import { downloadModels } from '../media/faces/models'
@@ -79,19 +78,17 @@ export async function mergeDuplicateFiles(owners: string[] | null, progress: (p:
 }
 
 export function registerHandlers() {
-  registerJob('asset.process', async ({ assetId, transcode }) => {
+  registerJob('asset.process', async ({ assetId }) => {
     await processAsset(assetId)
     await autoSaveToPartner(assetId)
-    // Videos get a browser-friendly copy afterwards (separate lane, so photos keep flowing).
-    const [a] = await db.select({ type: schema.assets.type, enc: schema.assets.encodedVideoPath }).from(schema.assets).where(eq(schema.assets.id, assetId))
-    const { transcode: t } = await getSettings()
-    if (a?.type === 'video' && t.policy !== 'disabled' && (transcode !== false) && (!a.enc || transcode === true)) await enqueue('video.transcode', { assetId }, { priority: 5, maxAttempts: 2 })
+    // Videos are not converted here: that happens while someone watches, only when needed (media/stream.ts).
     // People (opt-in): looking for faces comes last and lowest, after the photo is already usable.
     if (await facesReady()) await enqueue('faces.detect', { assetId }, { priority: -5, maxAttempts: 2 })
   })
   onJobFailed('asset.process', async ({ assetId }) => markFailed(assetId))
   registerJob('asset.hash', async ({ assetId }) => hashAsset(assetId))
-  registerJob('video.transcode', async ({ assetId, force }, { progress }) => transcodeAsset(assetId, progress, !!force))
+  // Older versions converted every video after upload. Jobs of that kind still in the queue finish at once.
+  registerJob('video.transcode', async () => {})
 
   registerJob('geodata.download', async ({ dataset }, { progress }) => {
     const { geocoding } = await getSettings()

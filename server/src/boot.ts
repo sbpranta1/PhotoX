@@ -7,7 +7,7 @@
  */
 import { readdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
-import { eq, sql } from 'drizzle-orm'
+import { and, eq, inArray, sql } from 'drizzle-orm'
 import { config } from './config'
 import { db, schema } from './db'
 import { allowLegacySecrets, reencrypt, upgradeTokenHash } from './lib/crypto'
@@ -22,6 +22,7 @@ import * as vault from './lib/vault'
 import { registerHandlers } from './jobs/handlers'
 import { enqueue, hasActiveJob, startWorkers, stopWorkers } from './jobs/queue'
 import { startScheduler } from './jobs/scheduler'
+import { stopAllStreams } from './media/stream'
 
 export { readMarker, writeMarker, type VaultMarker } from './lib/marker'
 
@@ -115,6 +116,9 @@ export async function onVaultUnlocked({ firstTime }: vault.UnlockInfo) {
   await writeSystemPublicKey().catch((e) => console.warn(`[vault] could not write ${config.dataDir}/system-backup.pub: ${e?.message ?? e}`))
   allowPlaintext(!marker.filesEncrypted)
   if (!handlersRegistered) { registerHandlers(); handlersRegistered = true }
+  // Up to v0.6 every uploaded video was converted in the background. Videos are now converted only while
+  // someone watches, so leftover jobs of that kind are simply dropped.
+  await db.delete(schema.jobs).where(and(eq(schema.jobs.type, 'video.transcode'), inArray(schema.jobs.status, ['queued', 'running', 'failed'])))
   await startWorkers()
   startScheduler()
   if (!marker.filesEncrypted && !(await hasActiveJob('vault.migrate'))) await enqueue('vault.migrate', {}, { priority: 5, maxAttempts: 5 })
@@ -124,6 +128,7 @@ export async function onVaultUnlocked({ firstTime }: vault.UnlockInfo) {
 
 export async function onVaultLocked() {
   stopWorkers()
+  await stopAllStreams()
   revokeAll()
   clearSettingsCache()
   await sweepTmp()

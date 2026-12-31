@@ -2,9 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronLeft, ChevronRight, Images, Pause, X } from 'lucide-react'
-import { api, ok, thumbUrl, thumbVer, videoUrl, type S, type TimelineAsset } from '../api/client'
+import { api, assetUrl, ok, thumbUrl, thumbVer, type S, type TimelineAsset } from '../api/client'
 import { todayLocal } from '../pages/Explore'
 import { Viewer } from './Viewer'
+import { VideoPlayer } from './VideoPlayer'
 import { cx } from './ui'
 
 type MemoryCard = S['MemoryCard']
@@ -228,9 +229,8 @@ function Story({ card, onClose, onOpenAsset }: { card: MemoryCard; onClose: () =
         <img key={`bg:${item.id}`} src={thumbUrl(item.id, 'preview', thumbVer(item))} alt="" aria-hidden
           className="absolute inset-0 size-full scale-125 object-cover blur-2xl brightness-50" />
         {item.type === 'video' ? (
-          <video key={`${item.id}:${run}`} src={videoUrl(item.id)} poster={thumbUrl(item.id, 'preview', thumbVer(item))} autoPlay muted playsInline
-            onEnded={next} className="relative size-full object-contain"
-            ref={(v) => { if (v) paused ? v.pause() : v.play().catch(() => {}) }} />
+          <VideoPlayer key={`${item.id}:${run}`} base={assetUrl(item.id)} poster={thumbUrl(item.id, 'preview', thumbVer(item))} autoPlay muted controls={false}
+            paused={paused} onEnded={next} className="relative size-full" />
         ) : (
           <img key={`${item.id}:${run}`} src={thumbUrl(item.id, 'preview', thumbVer(item))} alt=""
             className={cx('relative size-full object-contain', !reduced && !paused && 'px-story-zoom')} />

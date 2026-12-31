@@ -2,12 +2,12 @@
 
 A self-hosted, invite-only Google Photos replacement for a family, running on your own Debian server. Your photos stay on your disks; nobody can sign up unless you invite them.
 
-**What it does today (v0.6.0)**
+**What it does today (v0.7.0)**
 - **One-command install and rebuild**: `sudo bash install.sh` sets up a fresh Debian or Ubuntu server (drives, Docker, access from outside, server hardening) after asking a few questions, and `install.sh --restore` brings everything back after the system drive dies. See [Quick install](#quick-install-one-command).
 - **Encrypted at rest**: every photo, video, thumbnail and backup dump is encrypted on disk (AES-256-GCM) with a key that only exists in memory after you type the passphrase. A stolen PC or copied drive gives nothing away. Uploads are checked by their real content and scanned for viruses (ClamAV). See [Security](#security-how-your-photos-are-protected).
 - Upload from the browser with duplicate detection, a justified timeline, full-screen viewer, albums, favorites, archive, trash and zip downloads.
 - Map of your photos (OpenStreetMap or **Google Maps**), search by text, date, place, camera and type, an Explore page, "on this day" memories, and a near-duplicate finder.
-- Video conversion for smooth playback, with GPU acceleration (VAAPI, Quick Sync, NVENC, AMF).
+- Videos play as they are; only when a device can't play one, or the connection is too slow, PhotoX converts it **while it is being watched** (HLS, several qualities), with GPU acceleration (VAAPI, Quick Sync, NVENC, AMF). Nothing is converted at upload.
 - Albums shared with family (view only, or can add photos) with comments and likes, and public links with password, expiry and download control.
 - **Duo**: pair two accounts (for example you and your partner) so both phones' photos show up in one timeline, with files you both have stored only once.
 - Memories: "on this day", **Rediscover** (random days from your past) and automatically detected **Trips**.
@@ -61,6 +61,7 @@ flowchart LR
   - [15. Updating](#15-updating)
   - [16. Troubleshooting](#16-troubleshooting)
   - [17. Rebuilding after the OS drive dies](#17-rebuilding-after-the-os-drive-dies)
+  - [18. Uninstalling](#18-uninstalling)
 - [Security: how your photos are protected](#security-how-your-photos-are-protected)
 - [Hardening the Debian server](#hardening-the-debian-server)
 - [Admin panel configuration](#admin-panel-configuration)
@@ -225,7 +226,7 @@ sudo chmod 700 /srv/photox/library /srv/photox/data
 | `PHOTOX_HTTP_PORT` | Plain HTTP port, default `2283`, reachable from the server itself only (`127.0.0.1`) |
 | `PHOTOX_DOMAIN`, `TRUST_PROXY` | Only for the HTTPS proxy in step 11 |
 | `WORKER_CONCURRENCY` | Parallel thumbnail workers. `2` suits a 4-core CPU |
-| `PHOTOX_TMPFS_SIZE` | RAM a video conversion may use, default `4g`. The converted copy is built in RAM so no plain video ever lands on disk; it must hold the converted copy of your longest video (a 5 GB 4K clip usually becomes 0.5 to 2 GB at 1080p). `2g` on an 8 GB machine |
+| `PHOTOX_TMPFS_SIZE` | RAM for temporary files, default `4g`. Videos converted while watching are kept here in 4-second pieces so no plain video ever lands on disk; each viewer needs roughly 50 to 300 MB. `2g` on an 8 GB machine |
 | `PHOTOX_MAX_DECODE_MB` | Photos bigger than this (default `1024` MB) are stored and downloadable but get no thumbnail, so one giant file can't use up the RAM. Normal high-resolution photos and RAW files are far below it |
 | `RENDER_GID`, `VIDEO_GID` | GPU group IDs, see step 7 |
 
@@ -233,7 +234,7 @@ sudo chmod 700 /srv/photox/library /srv/photox/data
 
 What ends up on the RAID:
 ```
-/srv/photox/library    originals + thumbnails + converted videos (all encrypted) + .photox-vault.json
+/srv/photox/library    originals + thumbnails (all encrypted) + .photox-vault.json
 /srv/photox/postgres   database (until step 9b moves it into db.luks)
 /srv/photox/db.luks    encrypted database volume (after step 9b), mounted at /srv/photox/postgres-crypt while unlocked
 /srv/photox/data       vault.json (the locked key file), map/place-name cache, encrypted DB dumps
@@ -242,7 +243,7 @@ What ends up on the RAID:
 ```
 
 ### 7. GPU for video (or turn it off)
-Phone videos (HEVC, 10-bit HDR, high bitrate) often stutter in a browser, so PhotoX makes a small H.264 copy for playback; the original is never touched. The 3400G's Vega 11 GPU can do this through **VAAPI** (what Jellyfin calls "Hardware acceleration: VAAPI", device `/dev/dri/renderD128`).
+Most videos play as they are. When a device can't play one (MKV/AVI, HEVC in Firefox, 10-bit HDR on older phones) or the connection is too slow for it, PhotoX converts it to H.264 **while it is being watched**, a few seconds ahead of the viewer, and throws the pieces away afterwards. Nothing is converted at upload, and the original is never touched. A GPU keeps that conversion fast and the CPU free. The 3400G's Vega 11 GPU can do this through **VAAPI** (what Jellyfin calls "Hardware acceleration: VAAPI", device `/dev/dri/renderD128`).
 
 The 3400G can **encode H.264 and HEVC (8-bit)** and decode H.264, HEVC (8 and 10-bit) and VP9. It cannot encode AV1 or 10-bit; PhotoX converts to 8-bit automatically and tone-maps HDR on the CPU.
 
@@ -261,6 +262,16 @@ The 3400G can **encode H.264 and HEVC (8-bit)** and decode H.264, HEVC (8 and 10
 3. Put those two numbers in `.env` as `RENDER_GID` and `VIDEO_GID`.
 
 **No GPU, or don't want to use it?** Add `COMPOSE_FILE=docker-compose.yml:deploy/compose.no-gpu.yml` to `.env` (install.sh does this for you). Otherwise Docker refuses to start because `/dev/dri` is missing. Videos are then converted on the CPU. Likewise `deploy/compose.no-clamav.yml` turns the virus scanner off on machines with little RAM; join several files with `:`.
+
+**NVIDIA GPU (NVENC/NVDEC)?** `docker-compose.yml` only passes `/dev/dri` into the container (VAAPI, for an AMD or Intel GPU); it needs no NVIDIA driver or toolkit, so nothing reaches an NVIDIA card on its own. To use one:
+```bash
+sudo sed -i 's/main$/main contrib non-free non-free-firmware/' /etc/apt/sources.list   # if not there yet
+sudo apt update && sudo apt install -y nvidia-driver nvidia-container-toolkit
+sudo nvidia-ctk runtime configure --runtime=docker
+sudo systemctl restart docker
+nvidia-smi   # confirm the host sees the card before touching Docker
+```
+Add `deploy/compose.nvidia.yml` to `COMPOSE_FILE` in `.env` (join with `:`, e.g. `COMPOSE_FILE=docker-compose.yml:deploy/compose.nvidia.yml`), then `docker compose up -d`. This is separate from the AMD/Intel case above: a machine with both an iGPU and an NVIDIA card keeps `/dev/dri` as well, and you pick the API afterwards in Admin > Video & GPU (Acceleration API: NVIDIA NVENC).
 
 You switch the GPU on inside PhotoX after the first start ([Video & GPU](#video--gpu)).
 
@@ -353,7 +364,7 @@ Give each person a **storage limit** if you like, and the **Admin** role only to
 6. Check **Admin > Encryption & scanning**: "This connection uses HTTPS" and "Trusting Cloudflare for visitor IPs" should both be green.
 
 Notes:
-- Cloudflare's free plan refuses single requests over 100 MB. PhotoX uploads big files (long videos, huge photos) in 32 MB pieces that resume after a dropped connection, so 5 GB videos work.
+- Cloudflare's free plan refuses single requests over 100 MB. PhotoX uploads big files (long videos, huge photos) in 64 MB pieces that resume after a dropped connection, so 5 GB videos work.
 - **What Cloudflare can see.** HTTPS ends at Cloudflare's edge and the traffic is encrypted again inside the tunnel, so Cloudflare's servers briefly handle it in plain form: the pages, photos while they are viewed or uploaded, and sign-in cookies. They never get the vault key, and the files on your disks, the database and the backups stay encrypted no matter what. For a family the realistic risk is small: it would take a Cloudflare insider, a breach at Cloudflare, or a legal order served on Cloudflare. Phishing, reused passwords and a stolen phone are far more likely, and two-step sign-in plus Access (next point) are what protect against those. If you want nobody in the middle at all, use Tailscale (end-to-end) or Caddy (HTTPS ends on your own server) below.
 - **Recommended: Cloudflare Access** as a second wall. **Zero Trust > Access > Applications > Add an application > Self-hosted**, domain `photos.example.com`, one policy **Allow** with **Include: Emails** set to your family's addresses (login method: One-time PIN). It is free up to 50 users. Strangers then cannot even load the PhotoX sign-in page, so a guessed password or a PhotoX bug is not enough on its own. Two side effects: public share links only work for people on the list, and the phone app (Phase 5) will need its own setup, so you may turn Access off then.
 
@@ -412,18 +423,33 @@ The Map page uses OpenStreetMap by default, which needs no setup. To use Google 
 **Privacy and the key.** The key is sent to the browser of every signed-in person who opens the Map page; that is how Google Maps works, and it is why the website restriction matters. It is never shown on the sign-in page or to public-link visitors. Your photos and their GPS positions are not sent to Google; only the map area being viewed is, as with any map.
 
 ### 15. Updating
-Easiest: copy the new version to the server and run `sudo bash install.sh` in it; it keeps your answers and `.env`. By hand: copy the new version over (step 5, or `git pull`), then:
+One command. Your `.env`, photos, database and settings stay as they are.
+
+**A. You copy PhotoX to the server yourself** (scp, USB stick, zip download):
 ```bash
-cd ~/photox
-docker compose up -d --build
-docker image prune -f        # optional: remove old images
+scp -r PhotoX you@server:~/photox-new          # from your PC; or unpack the new .zip/.tar.gz on the server
+ssh you@server
+sudo bash ~/photox-new/update.sh               # installs it into /opt/photox (or wherever install.sh put it)
+rm -rf ~/photox-new                            # optional, afterwards
 ```
-Migrations run automatically at start-up. **From 0.5.0 on the container runs as user 1000 instead of root**: once, run `sudo chown -R 1000:1000 /srv/photox/data /srv/photox/library` (and any backup folder under `/mnt` or `/media`). After the restart PhotoX is locked: unlock it with the passphrase. Check [CHANGELOG.md](CHANGELOG.md) for anything to do by hand (upgrading from 0.4 to 0.5 needs a few steps, listed there). Your `.env` is never overwritten by the archive (it isn't in it), but keep the copy from step 6 anyway.
+**B. The app folder is a git checkout:** `cd /opt/photox && sudo bash update.sh`
+
+**C. From an archive or address:** `sudo bash /opt/photox/update.sh ~/photox-0.7.0.tar.gz` (a folder, `.tar.gz`, `.zip`, a download URL or a git URL all work).
+
+`update.sh` shows the upgrade notes of every version you skip and asks once, then: copies `.env` aside (`.env.bak.<date>`, last 5), saves the current version to `/var/backups/photox-app/` (last 3), copies the new files, refreshes the database/proxy/tunnel images, rebuilds PhotoX, restarts it, waits until it runs and removes old images. Migrations run automatically at start-up. **After every update PhotoX is locked: open it and unlock it with the passphrase.**
+
+- Something wrong after an update? `sudo bash /opt/photox/update.sh --rollback` puts the previous version back. The database is not rolled back; if the newer version changed it, restore the nightly backup too (step 12).
+- `--yes` skips the question (for scripts), `--no-pull` keeps the current database/proxy/tunnel images, `--keep-images` skips the cleanup.
+- By hand, if you prefer: copy the new files over the app folder without touching `.env`, then `cd /opt/photox && sudo docker compose build --pull photox && sudo docker compose up -d && sudo docker image prune -f`.
+- Running `sudo bash install.sh` from the new version also updates (it keeps your answers), and is the way to change answers such as the GPU or access method.
+
+Check [CHANGELOG.md](CHANGELOG.md) for anything to do by hand. **From 0.5.0 on the container runs as user 1000 instead of root**: when coming from 0.4 or older, run `sudo chown -R 1000:1000 /srv/photox/data /srv/photox/library` once (and any backup folder under `/mnt` or `/media`); upgrading from 0.4 to 0.5 needs a few more steps, listed there.
 
 ### 16. Troubleshooting
 | Problem | What to check |
 |---|---|
 | `docker compose up` says `/dev/dri: no such file or directory` | No GPU visible: install the firmware (step 7), or add `deploy/compose.no-gpu.yml` to `COMPOSE_FILE` in `.env` (step 7) |
+| NVENC test fails with `Cannot load libcuda.so.1`, even though `nvidia-smi` works on the host | The container itself has no path to the GPU yet: add `deploy/compose.nvidia.yml` to `COMPOSE_FILE` in `.env` and run `docker compose up -d` (step 7) |
 | The page doesn't open | `docker compose ps` and `docker compose logs photox cloudflared`. In the Cloudflare dashboard the tunnel should be "Healthy" |
 | `photox` keeps restarting with a `DB_PASSWORD` error | It must be set in `.env`, letters and digits only |
 | The page says **PhotoX is locked** | Normal after every restart. Type the vault passphrase (or the recovery key). Several wrong tries make you wait a little longer each time |
@@ -434,7 +460,7 @@ Migrations run automatically at start-up. **From 0.5.0 on the container runs as 
 | Big upload stops at 100 MB through Cloudflare | Hard-reload the page so the browser has the current version (it uploads big files in pieces) |
 | Port 2283 doesn't open from another computer | By design it only listens on the server itself. Use the tunnel, Tailscale, `ssh -L 2283:localhost:2283 <you>@<server-ip>`, or set `PHOTOX_BIND` in `.env` to the server's LAN address and `docker compose up -d` (anyone on your network can then reach it over plain HTTP) |
 | `photox` exits with "cannot write to /data" | The folders must belong to user 1000: `sudo chown -R 1000:1000 /srv/photox/data /srv/photox/library` (and any backup folder under `/mnt`), then `docker compose up -d` |
-| A video conversion fails with "The temporary space (/tmp/photox) is full" | Raise `PHOTOX_TMPFS_SIZE` in `.env` (it needs that much free RAM while converting), or pick a lower resolution in **Admin > Video & GPU**. Then `docker compose up -d` and retry the job |
+| A video stops while converting, and the log says "The temporary space (/tmp/photox) is full" | Raise `PHOTOX_TMPFS_SIZE` in `.env` (many people watching at once need more), or lower **Parallel conversions** in **Admin > Video & GPU**. Then `docker compose up -d` |
 | A huge photo shows a grey tile | It is above `PHOTOX_MAX_DECODE_MB`. It is stored safely and downloads fine. Raise the limit in `.env` only if the server has plenty of RAM |
 | Unlock says "The encrypted database disk could not be opened" | `sudo photox-disk status` and `sudo systemctl status photox-disk.socket`; the reason is in `journalctl -u 'photox-disk@*' -n 50`. Emergency: `sudo photox-disk open` with the backup disk passphrase (step 9b) |
 | Changed `DB_PASSWORD` after the first start | Postgres keeps the old one. Put the old value back in `.env` |
@@ -442,7 +468,8 @@ Migrations run automatically at start-up. **From 0.5.0 on the container runs as 
 | "Google Maps could not load" | Key typo, Maps JavaScript API not enabled, billing off, or the address you use is missing from the key's website list (it must match exactly, including `http`/`https` and the port). Ad blockers can block `maps.googleapis.com`. After changing the key, reload the page. Press **Show OpenStreetMap instead** to keep using the map meanwhile |
 | Google sign-in says `redirect_uri_mismatch` | The redirect URI in Google Cloud must match the one on **Admin > Sign-in & security** exactly. Set the Public URL first |
 | GPU test says "Permission denied" | `RENDER_GID` / `VIDEO_GID` in `.env` don't match `getent group render video`. Fix and `docker compose up -d` |
-| Videos don't play smoothly | **Admin > Video & GPU**: "When to convert" should not be "Never". **Admin > Jobs** shows conversion progress and errors |
+| Videos don't play smoothly | **Admin > Video & GPU**: "When to convert" should not be "Never"; press **Test** to check the GPU. In the player, the gear menu picks a lower quality. **Admin > Overview > Live usage** shows the conversions running and how busy the GPU is |
+| ffmpeg uses all CPU cores for hours after an import | That was 0.6.0 and earlier converting every video at upload. Update to 0.7.0 (step 15); videos are then only converted while someone watches |
 | Place names missing | **Admin > Maps & sharing > Place names**: press **Download now**, then **Re-run place lookup for all photos** |
 | Overview shows a RAID warning | `cat /proc/mdstat` and `sudo mdadm --detail /dev/md0`. Replace the failed drive: `sudo mdadm /dev/md0 --remove /dev/sdX`, swap the disk, `sudo mdadm /dev/md0 --add /dev/sdY`, and watch it resync |
 | Someone forgot their password | An admin resets it in **Admin > Users & invites**. If they lost their authenticator phone and recovery codes, use **Reset 2-step** there too |
@@ -467,6 +494,29 @@ The system drive only holds the operating system, Docker and the PhotoX app. Pho
 **If the photo drives are gone too**, the installer restores from your restic backup instead: it asks for the repository and its password, puts the library back at its old path, loads the database from the encrypted dump and takes the settings from the system backup inside the snapshot. Afterwards run `sudo photox-disk setup` again if you want the encrypted database volume. Without any backup the photos are gone, which is why step 12 matters.
 
 **No system backup?** The rebuild still works: it writes a new `.env` from your answers, gives a plain database a new password, and asks for the Cloudflare tunnel token again (dashboard, your tunnel, the install command).
+
+### 18. Uninstalling
+`uninstall.sh` removes what install.sh put on the server and nothing else. **The photo folder and its drives are never touched.**
+
+```bash
+cd /opt/photox
+sudo bash uninstall.sh --dry-run   # shows what would go and what stays, changes nothing
+sudo bash uninstall.sh             # a few questions, a summary, then it asks before removing anything
+```
+
+**Removed:** the PhotoX containers and their Docker images, the app folder (`/opt/photox`, with `.env`), `/etc/photox`, the helpers `photox-disk`, `photox-sysbackup` and `photox-unlock-drive` with their systemd units and Docker drop-ins, the firewall rules opened for Caddy, Tailscale serve for PhotoX and `/var/log/photox-install.log`. An open encrypted database volume is unmounted and closed first.
+
+**Always kept:** `/srv/photox` and everything in it (photos, database, the encrypted database volume `db.luks`, settings, the system backup), the RAID, LUKS and their lines in `/etc/fstab`, `/etc/crypttab` and `/etc/mdadm/mdadm.conf`, the LUKS header copies in `/root`, and `cryptsetup`/`mdadm`.
+
+**Asked, default in brackets:**
+- Keep a copy of `.env` in `/root` [yes]. It holds the database password and the tunnel token, so a reinstall carries on exactly where you left off.
+- Undo the server hardening [no]: SSH keys-only, fail2ban jail, kernel settings, the no-reboot update rule and zram swap. Only files the installer marked as its own are removed; the firewall is reset only if every rule in it is a PhotoX rule.
+- Remove Tailscale [no]. Skipped while your SSH session comes in over Tailscale.
+- Remove Docker and `/var/lib/docker` [no]. Skipped while any other container or volume exists.
+
+The app folder is only deleted when it clearly is a PhotoX folder and does not overlap the photo folder. If the photo drive is in fstab but not mounted, the uninstaller stops and asks you to mount it first. Unattended: `sudo PX_REMOVE_DOCKER=no bash uninstall.sh --yes` (also `PX_KEEP_ENV`, `PX_UNDO_HARDENING`, `PX_REMOVE_TAILSCALE`).
+
+**Reinstall later:** copy the PhotoX folder over, put the saved `.env` in it as `.env`, run `sudo bash install.sh` and give the same photo folder. Without a `.env` copy, `sudo bash install.sh --restore` takes the settings from the system backup (step 17). The Cloudflare tunnel stays in your dashboard until you delete it there.
 
 ---
 
@@ -583,7 +633,7 @@ sudo apt install -y zram-tools                          # compressed swap in RAM
 Open it from the account menu (top right) > **Admin**. Only admins see it. Every page saves with its own **Save changes** button; **Discard** undoes unsaved edits. Every change is written to the audit log.
 
 ### Overview
-Library and user counts, disk space, **RAID health** (red when an array is degraded), last backup, uploads per day over the last 30 days, and server facts (CPU, memory, uptime, whether ffmpeg and restic were found). Nothing to set; check it after the first start and now and then.
+Library and user counts, disk space, **RAID health** (red when an array is degraded), last backup, uploads per day over the last 30 days, and server facts (CPU, memory, uptime, whether ffmpeg and restic were found). **Live usage** refreshes every 2 seconds while the page is open: CPU load (total, every thread, temperature), RAM (used, PhotoX itself, its container, swap), every GPU PhotoX can see (NVIDIA: load, encoder, decoder, VRAM, temperature, watts; AMD/Intel: load, VRAM, temperature), with a two-minute history, and the videos being converted for viewers right now. Nothing to set; check it after the first start and now and then.
 
 ### Privacy Policy and Terms (General tab)
 PhotoX ships a Privacy Policy and Terms of Service written for a self-hosted server, at `/privacy` and `/terms` (public pages, no sign-in, no JavaScript) and inside the mobile app. Every sign-in screen links to both. On **General**, fill in **Who runs this server** (for example "The Smith family") and a **Contact email for privacy requests**; both appear on the pages, so use an address you are happy to show. Left empty, the pages say "the owner of this server".
@@ -645,21 +695,26 @@ Buttons: **Test connection**, **Initialize repository**, **Back up now**. **Hist
 | Largest photo (megapixels) | `250`. Blocks "image bombs" (small files that unpack into billions of pixels). 250 fits every phone and camera (the biggest are 200 MP); raise it for giant stitched panoramas if you have the RAM (about 4 bytes per pixel while a thumbnail is made) |
 
 ### Video & GPU
-| Setting | Recommendation (Ryzen 5 3400G) |
+Videos are **never converted at upload**. The player asks the server first: if the browser or phone can play the original and the connection keeps up, it plays the original. Otherwise PhotoX converts it while it is being watched (HLS, 4-second pieces, the best quality plus up to three lower ones). Seeking jumps the conversion to the new spot, and pieces are deleted when nobody watches. The player's gear menu offers Auto, Original or a fixed quality, and Auto switches to the converted stream by itself if the original stalls.
+
+**Changes here apply right away**, also to videos uploaded long ago: saving restarts any conversion in progress with the new GPU and settings. There is nothing to re-encode.
+
+| Setting | Recommendation (Ryzen 5 3400G, with or without a GTX 1660) |
 |---|---|
-| When to convert | **When needed or too large**: converts videos browsers can't play, and shrinks very large ones |
-| Hardware acceleration | **VAAPI** (Intel: Quick Sync; NVIDIA: NVENC; none: CPU) |
-| Graphics device | `/dev/dri/renderD128` |
+| When to convert | **Only when needed**: the device can't play it, or the connection is too slow. "When needed or larger than the target" also converts very large videos for viewers; "Always while watching" converts everything |
+| Parallel conversions | 1 for the iGPU, 2 to 4 for an NVIDIA card (one per person watching) |
+| Hardware acceleration | **VAAPI** for the Vega iGPU, **NVIDIA NVENC** for a GeForce card (needs `deploy/compose.nvidia.yml`, step 7); Intel: Quick Sync; none: CPU |
+| Graphics device | `/dev/dri/renderD128` (VAAPI/QSV only) |
 | Hardware decoding | On |
 | Fall back to CPU if the GPU fails | On |
-| Video codec | **H.264** (plays everywhere). HEVC is smaller but not every browser plays it |
-| Target resolution | 1080p |
+| Video codec | Always H.264 (plays everywhere) |
+| Target resolution | 1080p (the best quality offered; never scaled up) |
 | Output quality | 23 is a good balance (lower = better and bigger) |
 | Maximum bitrate / Audio bitrate | Empty / 128k |
-| Preset, CPU threads, Parallel conversions | `medium`, 0 (automatic), 1 |
+| Preset, CPU threads | `medium`, 0 (automatic); only used on the CPU |
 | HDR tone mapping | `hable` |
 
-Press **Test** to encode a 3-second clip with the current settings and see the ffmpeg command and log. The Ryzen 3400G box has **Use these settings** to fill in everything above. **Detected on this server** lists what ffmpeg found. After changing settings, **Re-encode all videos** applies them to older videos.
+Press **Test** to encode a 3-second clip with the current settings and see the ffmpeg command and log. The Ryzen 3400G box has **Use these settings** to fill in the VAAPI values. **Detected on this server** lists what ffmpeg found. **Delete converted copies** removes the converted files 0.6.0 and older made at upload and gives their space back (originals are untouched). **Admin > Overview > Live usage** shows how busy the GPU is while someone watches.
 
 ### Maps, people & sharing
 **Map**

@@ -1,0 +1,19 @@
+# NVIDIA GPU (NVENC/NVDEC) instead of VAAPI. On the host: an NVIDIA driver and the NVIDIA Container
+# Toolkit (sudo apt install nvidia-driver nvidia-container-toolkit; sudo nvidia-ctk runtime configure
+# --runtime=docker; sudo systemctl restart docker), then confirm `nvidia-smi` runs on the host.
+# Add this file to COMPOSE_FILE in .env, e.g.:
+#   COMPOSE_FILE=docker-compose.yml:deploy/compose.nvidia.yml
+# Needs Docker Compose 2.24 or newer (for !reset). /dev/dri is left alone: a machine with both an
+# iGPU and an NVIDIA card can keep both, PhotoX picks the API in Admin > Video & GPU.
+services:
+  photox:
+    environment:
+      NVIDIA_VISIBLE_DEVICES: all
+      NVIDIA_DRIVER_CAPABILITIES: compute,video,utility
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu, video, utility, compute]

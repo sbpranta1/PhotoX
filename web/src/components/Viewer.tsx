@@ -3,7 +3,8 @@ import { createPortal } from 'react-dom'
 import { Link, useNavigate } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Archive, ArchiveRestore, ArrowLeft, Calendar, Camera, ChevronLeft, ChevronRight, Download, FileImage, Heart, ImagePlus, Images, Info, Lock, LockOpen, MapPin, MessageCircle, Pencil, Plus, Radio, RotateCcw, SlidersHorizontal, Trash2, User, X, ZoomIn, ZoomOut } from 'lucide-react'
-import { api, ApiError, editedUrl, ok, originalUrl, thumbUrl, thumbVer, videoUrl, type AssetDetail, type TimelineAsset } from '../api/client'
+import { api, ApiError, assetUrl, editedUrl, ok, originalUrl, thumbUrl, thumbVer, videoUrl, type AssetDetail, type TimelineAsset } from '../api/client'
+import { VideoPlayer } from './VideoPlayer'
 import { bytes, localDateTime } from '../lib/format'
 import { placeholder } from '../lib/thumbhash'
 import { useToast, errMsg } from '../lib/toast'
@@ -155,7 +156,6 @@ export function Viewer({ view, albumId, items, index, onIndex, onClose, onChange
 function Stage({ item, mime, onSwipe, onTap }: { item: TimelineAsset; mime?: string; onSwipe: (dir: number) => void; onTap: () => void }) {
   const [z, setZ] = useState({ s: 1, x: 0, y: 0 })
   const [loaded, setLoaded] = useState(false)
-  const [videoError, setVideoError] = useState(false)
   const [playLive, setPlayLive] = useState(false)
   const box = useRef<HTMLDivElement>(null)
   const hold = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -183,14 +183,7 @@ function Stage({ item, mime, onSwipe, onTap }: { item: TimelineAsset; mime?: str
   if (item.type === 'video') {
     return (
       <div className="flex size-full items-center justify-center">
-        {videoError ? (
-          <div className="text-center text-sm text-zinc-300">
-            <p>This video format can't play in the browser yet.</p>
-            <a className="mt-3 inline-block rounded-xl bg-white/10 px-4 py-2 hover:bg-white/20" href={originalUrl(item.id, true)}>Download original</a>
-          </div>
-        ) : (
-          <video src={videoUrl(item.id)} poster={thumbUrl(item.id, 'preview', thumbVer(item))} controls autoPlay playsInline className="max-h-full max-w-full" onError={() => setVideoError(true)} />
-        )}
+        <VideoPlayer base={assetUrl(item.id)} poster={thumbUrl(item.id, 'preview', thumbVer(item))} downloadUrl={originalUrl(item.id, true)} className="size-full" />
       </div>
     )
   }

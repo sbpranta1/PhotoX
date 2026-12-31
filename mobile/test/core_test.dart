@@ -1,6 +1,7 @@
 import 'package:dio/dio.dart';
 
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart' show PlatformException;
@@ -10,6 +11,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:photox/api/api_error.dart';
 import 'package:photox/api/models.g.dart';
 import 'package:photox/app/router.dart';
+import 'package:photox/core/config.dart';
 import 'package:photox/core/session.dart';
 
 ServerInfo info({String vault = 'unlocked', bool setup = false, bool mfa = false}) => ServerInfo.fromJson({
@@ -198,6 +200,22 @@ void main() {
     });
     test('a broken build setting falls back instead of crashing', () {
       expect(builtInServerUrl(define: 'ftp://nope'), isNull);
+    });
+    test('config/photox.json is read without the build flag', () {
+      expect(serverFromConfigJson('{"PHOTOX_SERVER": " https://photos.example.com "}'), 'https://photos.example.com');
+      expect(builtInServerUrl(define: serverFromConfigJson('{"PHOTOX_SERVER": "photos.example.com"}')), 'https://photos.example.com');
+    });
+    test('a missing or broken config file means "ask", not a crash', () {
+      for (final t in [null, '', '   ', 'not json', '[1,2]', '{}', '{"PHOTOX_SERVER": 5}', '{"OTHER": "x"}']) {
+        expect(serverFromConfigJson(t), '', reason: '$t');
+      }
+      expect(builtInServerUrl(define: serverFromConfigJson(null)), isNull);
+    });
+    test('the shipped config file is bundled and has an address', () {
+      final pubspec = File('pubspec.yaml').readAsStringSync();
+      expect(pubspec, contains('- $kConfigAsset'));
+      final server = serverFromConfigJson(File(kConfigAsset).readAsStringSync());
+      expect(builtInServerUrl(define: server), isNotNull);
     });
   });
 

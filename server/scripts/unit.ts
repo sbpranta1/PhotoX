@@ -4,6 +4,7 @@ import sharp from 'sharp'
 import yazl from 'yazl'
 import { defaultSettings, type TranscodeSettings } from '../src/lib/settings'
 import { buildTranscodeArgs, encodePlans, parseBitrate, targetSize, transcodeReason, type VideoProbe } from '../src/media/video'
+import { SEG_SEC, codecString, renditions, segmentCount } from '../src/media/stream'
 import { PLACE_INDEX_VERSION, parseIndex, lookup, unzipEntry } from '../src/media/geocode'
 import { retryDue } from '../src/jobs/scheduler'
 import { dHash } from '../src/media/process'
@@ -30,14 +31,16 @@ const vfOf = (args: string[]) => args[args.indexOf('-vf') + 1]
 // --- transcodeReason
 t('h264 1080p mp4 plays as-is', transcodeReason(P(), S()) === null)
 t('iPhone HEVC needs transcode', /hevc/.test(transcodeReason(P({ v: { codec: 'hevc' } }), S()) ?? ''))
-t('4K is shrunk under optimal', /1080/.test(transcodeReason(P({ v: { width: 3840, height: 2160 } }), S()) ?? ''))
+t('default policy is only when needed', defaultSettings.transcode.policy === 'required')
+t('4K is shrunk under optimal', /1080/.test(transcodeReason(P({ v: { width: 3840, height: 2160 } }), S({ policy: 'optimal' })) ?? ''))
 t('4K kept under required', transcodeReason(P({ v: { width: 3840, height: 2160 } }), S({ policy: 'required' })) === null)
 t('AVI container flagged', /container/.test(transcodeReason(P({ format: 'avi' }), S()) ?? ''))
 t('10-bit h264 flagged', /pixel/.test(transcodeReason(P({ v: { pixFmt: 'yuv420p10le' } }), S()) ?? ''))
 t('pcm audio flagged', /audio/.test(transcodeReason(P({ audio: { codec: 'pcm_s16le', channels: 2, bitRate: 0 } }), S()) ?? ''))
 t('policy all', transcodeReason(P(), S({ policy: 'all' })) !== null)
 t('policy disabled', transcodeReason(P({ v: { codec: 'hevc' } }), S({ policy: 'disabled' })) === null)
-t('bitrate cap', /bitrate/.test(transcodeReason(P({ bitRate: 40e6 }), S({ maxBitrate: '8M' })) ?? ''))
+t('bitrate cap', /bitrate/.test(transcodeReason(P({ bitRate: 40e6 }), S({ policy: 'optimal', maxBitrate: '8M' })) ?? ''))
+t('bitrate cap ignored when only needed', transcodeReason(P({ bitRate: 40e6 }), S({ maxBitrate: '8M' })) === null)
 
 // --- sizing
 t('parseBitrate 8M', parseBitrate('8M') === 8e6)
@@ -64,6 +67,8 @@ t('rotated video decodes on CPU then hwupload', !vaRot.includes('-hwaccel') && /
 t('rotated output is portrait', /scale=1080:1920/.test(vfOf(vaRot)), vfOf(vaRot))
 const vaHdr = buildTranscodeArgs({ ...base, probe: P({ v: { codec: 'hevc', pixFmt: 'yuv420p10le', transfer: 'arib-std-b67' } }), settings: S({ accel: 'vaapi' }), accel: 'vaapi', hwDecode: true })
 t('HDR tonemapped with zscale', /tonemap=tonemap=hable/.test(vfOf(vaHdr)) && !vaHdr.includes('-hwaccel'))
+const vaHdr4k = buildTranscodeArgs({ ...base, probe: P({ v: { codec: 'hevc', width: 3840, height: 2160, pixFmt: 'yuv420p10le', transfer: 'arib-std-b67' } }), settings: S({ accel: 'vaapi' }), accel: 'vaapi', hwDecode: true })
+t('HDR: scale before tonemap', /^scale=1920:1080.*tonemap=/.test(vfOf(vaHdr4k)), vfOf(vaHdr4k))
 const vaHevc = buildTranscodeArgs({ ...base, probe: P(), settings: S({ accel: 'vaapi', videoCodec: 'hevc', maxBitrate: '6M', device: '/dev/dri/renderD129' }), accel: 'vaapi', hwDecode: false })
 t('vaapi hevc + hvc1', has(vaHevc, '-c:v', 'hevc_vaapi') && has(vaHevc, '-tag:v', 'hvc1'))
 t('vaapi VBR when capped', has(vaHevc, '-rc_mode', 'VBR'))
@@ -83,6 +88,34 @@ const plans = encodePlans({ ...base, probe: P(), settings: S({ accel: 'vaapi' })
 t('plans: GPU, hybrid, CPU', plans.map((p) => p.label).join(' | ') === 'vaapi (GPU decode + encode) | vaapi (CPU decode, GPU encode) | software (CPU)', plans.map((p) => p.label))
 t('plans: no fallback', encodePlans({ ...base, probe: P(), settings: S({ accel: 'vaapi', fallbackToSoftware: false }) }).every((p) => p.accel === 'vaapi'))
 t('plans: software only', encodePlans({ ...base, probe: P(), settings: S() }).length === 1)
+
+// --- convert while watching (HLS)
+const st = (startSeg: number, height = 720) => ({ dir: 'seg', height, bitrate: 3_000_000, startSeg, segSec: SEG_SEC })
+const hls0 = buildTranscodeArgs({ input: 'in.mov', output: 'seg/index.m3u8', probe: P({ v: { codec: 'hevc', width: 3840, height: 2160 } }), settings: S({ accel: 'nvenc', videoCodec: 'hevc' }), accel: 'nvenc', hwDecode: true, stream: st(0) })
+t('hls: muxer + segment length', has(hls0, '-f', 'hls') && has(hls0, '-hls_time', String(SEG_SEC)))
+t('hls: always h264 even if settings say hevc', has(hls0, '-c:v', 'h264_nvenc') && !hls0.includes('hevc_nvenc'))
+t('hls: no seek at the start', !hls0.includes('-ss') && has(hls0, '-start_number', '0') && has(hls0, '-output_ts_offset', '0.000'))
+t('hls: rendition height', /scale_cuda=w=1280:h=720/.test(vfOf(hls0)), vfOf(hls0))
+t('hls: capped bitrate', has(hls0, '-maxrate', '3000000'))
+t('hls: forced keyframes', has(hls0, '-force_key_frames', `expr:gte(t,n_forced*${SEG_SEC})`) && has(hls0, '-g', String(30 * SEG_SEC)))
+t('hls: audio re-encoded', has(hls0, '-c:a', 'aac'))
+t('hls: no mp4 flags', !hls0.includes('-movflags') && !hls0.includes('-progress'))
+const hls5 = buildTranscodeArgs({ input: 'in.mov', output: 'seg/index.m3u8', probe: P(), settings: S(), accel: 'none', hwDecode: false, stream: st(5) })
+t('hls: seek before input', has(hls5, '-ss', (5 * SEG_SEC).toFixed(3)) && hls5.indexOf('-ss') < hls5.indexOf('-i'))
+t('hls: numbering + timestamps continue', has(hls5, '-start_number', '5') && has(hls5, '-output_ts_offset', (5 * SEG_SEC).toFixed(3)))
+t('hls: software encoder', has(hls5, '-c:v', 'libx264') && has(hls5, '-forced-idr', '1'))
+t('segmentCount 10s', segmentCount(P()) === Math.ceil(10 / SEG_SEC))
+t('segmentCount exact multiple', segmentCount(P({ durationSec: SEG_SEC * 3 })) === 3)
+t('segmentCount never 0', segmentCount(P({ durationSec: 0 })) === 1)
+const r4k = renditions(P({ v: { width: 3840, height: 2160 } }), S({ resolution: '1080' }))
+t('renditions: top = target, then lower', r4k.map((x) => x.id).join() === '1080,720,480,360', r4k.map((x) => x.id))
+t('renditions: bitrate falls with size', r4k.every((x, i) => i === 0 || x.bitrate < r4k[i - 1]!.bitrate))
+const rSmall = renditions(P({ v: { width: 854, height: 480 } }), S({ resolution: '1080' }))
+t('renditions: never upscaled', rSmall[0]?.id === '480' && rSmall.every((x) => Number(x.id) <= 480), rSmall.map((x) => x.id))
+const rPortrait = renditions(P({ v: { width: 1080, height: 1920 } }), S({ resolution: '720' }))
+t('renditions: portrait keeps orientation', rPortrait[0]?.width === 720 && rPortrait[0]?.height === 1280, rPortrait[0])
+t('codecString h264 high', /^avc1\.6400/.test(codecString(P()) ?? ''), codecString(P()))
+t('codecString hevc', /^hvc1\./.test(codecString(P({ v: { codec: 'hevc' } })) ?? ''))
 
 // --- similarity
 t('hamming 0', hamming(0xffffffff, 0, 0xffffffff, 0) === 0)

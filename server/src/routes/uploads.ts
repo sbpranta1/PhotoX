@@ -33,10 +33,39 @@ uploadRoutes.use('/uploads', requireUser)
 uploadRoutes.use('/uploads/*', requireUser)
 const tags = ['Uploads']
 
-/** Pieces must be a whole number of encryption chunks (except the last). 32 MiB stays well under Cloudflare's 100 MB cap. */
-export const PIECE_BYTES = 32 * CHUNK_SIZE
+/**
+ * Pieces must be a whole number of encryption chunks (except the last). 64 MiB means half as many round trips
+ * as before and still stays under Cloudflare's 100 MB request cap. A piece cut off half way is kept up to its
+ * last whole chunk, so a dropped connection costs at most one chunk.
+ */
+export const PIECE_BYTES = 64 * CHUNK_SIZE
 const MAX_PIECE = 96 * CHUNK_SIZE
 const MAX_OPEN_SESSIONS = 50
+
+/**
+ * SHA-1 and first bytes of each upload, worked out while the pieces arrive, so finishing does not have to
+ * read and decrypt the whole file again. Only valid while it covers exactly the bytes on disk; after a server
+ * restart or anything unusual it is dropped and finish falls back to reading the file.
+ */
+type Running = { hasher: Bun.CryptoHasher; offset: number; head: Buffer[]; headLen: number; touched: number }
+const running = new Map<string, Running>()
+const RUNNING_TTL = 24 * 3600_000
+
+function track(id: string, offset: number): Running | null {
+  const now = Date.now()
+  for (const [k, r] of running) if (now - r.touched > RUNNING_TTL) running.delete(k)
+  let r = running.get(id) ?? null
+  if (offset === 0) { r = { hasher: new Bun.CryptoHasher('sha1'), offset: 0, head: [], headLen: 0, touched: now }; running.set(id, r) }
+  if (!r || r.offset !== offset) { running.delete(id); return null }
+  r.touched = now
+  return r
+}
+
+function feed(r: Running, plain: Uint8Array) {
+  r.hasher.update(plain)
+  if (r.headLen < SNIFF_BYTES) { const t = plain.subarray(0, SNIFF_BYTES - r.headLen); r.head.push(Buffer.from(t)); r.headLen += t.byteLength }
+  r.offset += plain.byteLength
+}
 
 // One request at a time per upload, so two tabs can't interleave pieces.
 const busy = new Set<string>()
@@ -131,12 +160,14 @@ uploadRoutes.openapi(createRoute({
     if (offset !== current) fail(409, 'OFFSET_MISMATCH', `Continue from byte ${current}`, { offset: current })
     let got = 0
     let next: number
+    const r = track(s.id, offset)
     try {
-      next = await appendStaging(s.stagingPath, offset, stream!, (n) => { got += n; if (got > MAX_PIECE) throw new CryptFileError('Piece is too large') })
+      next = await appendStaging(s.stagingPath, offset, stream!, (n) => { got += n; if (got > MAX_PIECE) throw new CryptFileError('Piece is too large') }, r ? (p) => feed(r, p) : undefined)
     } catch (e) {
       if (e instanceof CryptFileError) fail(400, 'BAD_PIECE', e.message)
       throw e
     }
+    if (r && r.offset !== next) running.delete(s.id)
     await db.update(schema.uploadSessions).set({ updatedAt: new Date() }).where(eq(schema.uploadSessions.id, s.id))
     return c.json(toState(s, next), 200)
   })
@@ -153,27 +184,38 @@ uploadRoutes.openapi(createRoute({
   return exclusive(s.id, async () => {
     const offset = await offsetOf(s)
     if (offset !== s.sizeBytes) fail(409, 'INCOMPLETE', `Only ${offset} of ${s.sizeBytes} bytes received`, { offset })
-    // Read it all back once: proves every piece decrypts and gives the checksum and the first bytes.
-    const f = await openStored(s.stagingPath)
-    const hasher = new Bun.CryptoHasher('sha1')
-    const head: Buffer[] = []
-    let headLen = 0
-    try {
-      for await (const chunk of f.stream() as unknown as AsyncIterable<Uint8Array>) {
-        hasher.update(chunk)
-        if (headLen < SNIFF_BYTES) { const t = chunk.subarray(0, SNIFF_BYTES - headLen); head.push(Buffer.from(t)); headLen += t.byteLength }
+    let sha1: string, head: Buffer
+    const r = running.get(s.id)
+    running.delete(s.id)
+    if (r && r.offset === s.sizeBytes) {
+      // Hashed while the pieces arrived: no need to read gigabytes back.
+      sha1 = r.hasher.digest('hex')
+      head = Buffer.concat(r.head)
+    } else {
+      // Read it all back once: proves every piece decrypts and gives the checksum and the first bytes.
+      const f = await openStored(s.stagingPath)
+      const hasher = new Bun.CryptoHasher('sha1')
+      const parts: Buffer[] = []
+      let headLen = 0
+      try {
+        for await (const chunk of f.stream() as unknown as AsyncIterable<Uint8Array>) {
+          hasher.update(chunk)
+          if (headLen < SNIFF_BYTES) { const t = chunk.subarray(0, SNIFF_BYTES - headLen); parts.push(Buffer.from(t)); headLen += t.byteLength }
+        }
+      } finally {
+        await f.close()
       }
-    } finally {
-      await f.close()
+      sha1 = hasher.digest('hex')
+      head = Buffer.concat(parts)
     }
     const loc = await getLocation(s.storageLocationId)
     const done = async () => { await db.delete(schema.uploadSessions).where(eq(schema.uploadSessions.id, s.id)) }
     try {
-      const r = await ingestStaged(c, user, { loc, path: s.stagingPath, size: s.sizeBytes, sha1: hasher.digest('hex'), head: Buffer.concat(head) }, {
+      const out = await ingestStaged(c, user, { loc, path: s.stagingPath, size: s.sizeBytes, sha1, head }, {
         filename: s.filename, tzOffset: s.tzOffsetMin ?? -new Date().getTimezoneOffset(), modifiedMs: s.modifiedMs,
       }, { keepIfRetryable: true })
       await done()
-      return c.json(r.body, r.code)
+      return c.json(out.body, out.code)
     } catch (e) {
       if (!isRetryable(e)) await done()
       throw e
@@ -187,6 +229,7 @@ uploadRoutes.openapi(createRoute({
 }), async (c) => {
   const s = await mySession(c, c.req.valid('param').id)
   return exclusive(s.id, async () => {
+    running.delete(s.id)
     await db.delete(schema.uploadSessions).where(eq(schema.uploadSessions.id, s.id))
     await rm(s.stagingPath, { force: true })
     return c.json({ ok: true as const }, 200)

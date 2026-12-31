@@ -7,6 +7,7 @@ import { api, sharedUrl, type S } from '../api/client'
 import { localDateTime } from '../lib/format'
 import { AssetGrid } from '../components/AssetGrid'
 import { Button, Input, Logo, PageSpinner } from '../components/ui'
+import { VideoPlayer } from '../components/VideoPlayer'
 
 type PublicAsset = S['PublicAsset']
 type Meta = S['PublicShare']
@@ -115,7 +116,7 @@ function PublicViewer({ token, items, index, onIndex, onClose, allowDownload }: 
       </div>
       <div className="relative flex min-h-0 flex-1 items-center justify-center">
         {a.type === 'video'
-          ? <video key={a.id} src={sharedUrl.video(token, a.id)} poster={sharedUrl.thumb(token, a.id, 'preview')} controls autoPlay playsInline className="max-h-full max-w-full" />
+          ? <VideoPlayer base={sharedUrl.asset(token, a.id)} poster={sharedUrl.thumb(token, a.id, 'preview')} downloadUrl={allowDownload ? sharedUrl.original(token, a.id, true) : undefined} className="size-full" />
           : <img key={a.id} src={sharedUrl.thumb(token, a.id, 'preview')} alt="" className="max-h-full max-w-full object-contain" />}
         {index > 0 && <button aria-label="Previous" onClick={prev} className="absolute left-2 top-1/2 -translate-y-1/2 rounded-full bg-black/40 p-2 hover:bg-black/70"><ChevronLeft className="size-7" /></button>}
         {index < items.length - 1 && <button aria-label="Next" onClick={next} className="absolute right-2 top-1/2 -translate-y-1/2 rounded-full bg-black/40 p-2 hover:bg-black/70"><ChevronRight className="size-7" /></button>}

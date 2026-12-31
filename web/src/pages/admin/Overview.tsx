@@ -4,6 +4,7 @@ import { AlertTriangle, Archive, CheckCircle2, Cpu, Database, HardDrive, Images,
 import { api, ok } from '../../api/client'
 import { ago, bytes, dateTime, num, pct, uptime } from '../../lib/format'
 import { Badge, PageSpinner, Progress, Section, Stat } from '../../components/ui'
+import { LiveUsage } from './LiveUsage'
 
 export function AdminOverview() {
   const stats = useQuery({ queryKey: ['admin', 'stats'], queryFn: () => ok(api.GET('/api/admin/stats')), refetchInterval: 15_000 })
@@ -38,6 +39,7 @@ export function AdminOverview() {
         <Stat label="Library size" value={bytes(s.library.bytes)} sub={def ? `${bytes((def.disk?.freeBytes ?? 0))} free on ${def.name}` : undefined} icon={<HardDrive className="size-4" />} />
         <Stat label="Users" value={num(s.users.total)} sub={`${s.users.active} active · ${s.users.admins} admin${s.users.admins === 1 ? '' : 's'}`} icon={<Users className="size-4" />} />
       </div>
+      <LiveUsage />
       <div className="grid gap-5 lg:grid-cols-2">
         <Section title="Drives" actions={<Link to="/admin/storage" className="text-sm text-brand-600 hover:underline dark:text-brand-400">Manage</Link>}>
           <div className="space-y-4">

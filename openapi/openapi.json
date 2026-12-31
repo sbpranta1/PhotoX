@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "PhotoX API",
-    "version": "0.6.0",
+    "version": "0.7.0",
     "description": "Self-hosted photo library. Every feature of the web app is available here."
   },
   "servers": [
@@ -1483,6 +1483,147 @@
         "required": [
           "ids",
           "action"
+        ]
+      },
+      "Playback": {
+        "type": "object",
+        "properties": {
+          "policy": {
+            "type": "string",
+            "enum": [
+              "disabled",
+              "required",
+              "optimal",
+              "all"
+            ],
+            "description": "Admin setting for when to convert"
+          },
+          "preferStream": {
+            "type": "boolean",
+            "description": "Play the converted stream even if the original would play (admin chose \"every video\", or \"too large\" and it is)"
+          },
+          "original": {
+            "type": "object",
+            "properties": {
+              "mime": {
+                "type": "string",
+                "description": "Container type to test with canPlayType / MediaSource"
+              },
+              "codecs": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "RFC 6381 codecs (\"avc1.640028,mp4a.40.2\"), null if unknown"
+              },
+              "width": {
+                "type": "number"
+              },
+              "height": {
+                "type": "number"
+              },
+              "durationSec": {
+                "type": "number"
+              },
+              "bitrate": {
+                "type": "number",
+                "description": "Bits per second of the whole file"
+              },
+              "hdr": {
+                "type": "boolean"
+              },
+              "compatible": {
+                "type": "boolean",
+                "description": "Every browser and phone can play the original as it is. When false, still ask the device: many play HEVC or 10-bit video."
+              },
+              "reason": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Why it may not play everywhere"
+              }
+            },
+            "required": [
+              "mime",
+              "codecs",
+              "width",
+              "height",
+              "durationSec",
+              "bitrate",
+              "hdr",
+              "compatible",
+              "reason"
+            ]
+          },
+          "stream": {
+            "type": "object",
+            "properties": {
+              "available": {
+                "type": "boolean",
+                "description": "The server can convert this video while it plays"
+              },
+              "qualities": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "description": "Quality id used in stream URLs, the height of the shorter side (\"720\")"
+                    },
+                    "width": {
+                      "type": "number"
+                    },
+                    "height": {
+                      "type": "number"
+                    },
+                    "bitrate": {
+                      "type": "number",
+                      "description": "Video bits per second"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "width",
+                    "height",
+                    "bitrate"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "available",
+              "qualities"
+            ]
+          },
+          "urls": {
+            "type": "object",
+            "properties": {
+              "original": {
+                "type": "string",
+                "description": "Plays the file as stored (supports Range)"
+              },
+              "hls": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "HLS master playlist, converted on the fly"
+              }
+            },
+            "required": [
+              "original",
+              "hls"
+            ]
+          }
+        },
+        "required": [
+          "policy",
+          "preferStream",
+          "original",
+          "stream",
+          "urls"
         ]
       },
       "EnhanceSuggestion": {
@@ -5003,6 +5144,232 @@
             }
           }
         }
+      },
+      "AdminMetrics": {
+        "type": "object",
+        "properties": {
+          "at": {
+            "type": "string"
+          },
+          "cpu": {
+            "type": "object",
+            "properties": {
+              "percent": {
+                "type": "number"
+              },
+              "cores": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                }
+              },
+              "count": {
+                "type": "number"
+              },
+              "model": {
+                "type": "string"
+              },
+              "loadAvg": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                }
+              },
+              "tempC": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "percent",
+              "cores",
+              "count",
+              "model",
+              "loadAvg",
+              "tempC"
+            ]
+          },
+          "memory": {
+            "type": "object",
+            "properties": {
+              "totalBytes": {
+                "type": "number"
+              },
+              "availableBytes": {
+                "type": "number"
+              },
+              "usedBytes": {
+                "type": "number"
+              },
+              "percent": {
+                "type": "number"
+              },
+              "swapTotalBytes": {
+                "type": "number"
+              },
+              "swapUsedBytes": {
+                "type": "number"
+              },
+              "processRssBytes": {
+                "type": "number",
+                "description": "The PhotoX server process"
+              },
+              "containerBytes": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "description": "The whole PhotoX container (Docker), page cache included"
+              }
+            },
+            "required": [
+              "totalBytes",
+              "availableBytes",
+              "usedBytes",
+              "percent",
+              "swapTotalBytes",
+              "swapUsedBytes",
+              "processRssBytes",
+              "containerBytes"
+            ]
+          },
+          "gpus": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "vendor": {
+                  "type": "string"
+                },
+                "source": {
+                  "type": "string",
+                  "enum": [
+                    "nvidia-smi",
+                    "sysfs"
+                  ]
+                },
+                "percent": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "encoderPercent": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "decoderPercent": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "memoryUsedBytes": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "memoryTotalBytes": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "tempC": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "powerW": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "vendor",
+                "source",
+                "percent",
+                "encoderPercent",
+                "decoderPercent",
+                "memoryUsedBytes",
+                "memoryTotalBytes",
+                "tempC",
+                "powerW"
+              ]
+            }
+          },
+          "streams": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "assetId": {
+                  "type": "string"
+                },
+                "quality": {
+                  "type": "string"
+                },
+                "method": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "paused",
+                    "converting",
+                    "failed",
+                    "idle"
+                  ]
+                },
+                "segment": {
+                  "type": "number"
+                },
+                "segments": {
+                  "type": "number"
+                },
+                "idleSec": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "assetId",
+                "quality",
+                "method",
+                "state",
+                "segment",
+                "segments",
+                "idleSec"
+              ]
+            },
+            "description": "Videos being converted for someone watching right now"
+          }
+        },
+        "required": [
+          "at",
+          "cpu",
+          "memory",
+          "gpus",
+          "streams"
+        ]
       },
       "AdminStats": {
         "type": "object",
@@ -9474,7 +9841,7 @@
             "apiKey": []
           }
         ],
-        "summary": "Video for playback: the browser-friendly MP4 when one was made, else the original (supports Range)",
+        "summary": "The video file as stored, for players that can play it (supports Range). Use /playback to decide between this and the converted stream.",
         "parameters": [
           {
             "schema": {
@@ -9492,6 +9859,286 @@
           },
           "206": {
             "description": "Partial content"
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/assets/{id}/playback": {
+      "get": {
+        "tags": [
+          "Assets"
+        ],
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "summary": "How to play a video: the original as it is, or a stream converted while watching (when the device cannot play it or the connection is slow)",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Playback"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/assets/{id}/stream/master.m3u8": {
+      "get": {
+        "tags": [
+          "Assets"
+        ],
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "summary": "HLS master playlist (one entry per quality). Converted on the fly with the current video settings.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "HLS playlist",
+            "content": {
+              "application/vnd.apple.mpegurl": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/assets/{id}/stream/{q}/{file}": {
+      "get": {
+        "tags": [
+          "Assets"
+        ],
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "summary": "HLS playlist (\"index.m3u8\") or segment (\"{n}.ts\") of one quality. 503 STREAM_BUSY means try again shortly.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^\\d{3,4}$",
+              "description": "Quality id from /playback"
+            },
+            "required": true,
+            "description": "Quality id from /playback",
+            "name": "q",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^(index\\.m3u8|\\d{1,6}\\.ts)$",
+              "description": "\"index.m3u8\" for the playlist, \"{n}.ts\" for segment n"
+            },
+            "required": true,
+            "description": "\"index.m3u8\" for the playlist, \"{n}.ts\" for segment n",
+            "name": "file",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{16}$",
+              "description": "Player id the master playlist puts in its links; keeps each viewer's conversion separate"
+            },
+            "required": false,
+            "description": "Player id the master playlist puts in its links; keeps each viewer's conversion separate",
+            "name": "v",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "MPEG-TS segment",
+            "content": {
+              "video/mp2t": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
           },
           "400": {
             "description": "Bad request",
@@ -14581,6 +15228,283 @@
         }
       }
     },
+    "/api/shared/{token}/assets/{id}/playback": {
+      "get": {
+        "tags": [
+          "Public share"
+        ],
+        "summary": "How to play a shared video (see /assets/{id}/playback)",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 10,
+              "maxLength": 100
+            },
+            "required": true,
+            "name": "token",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Playback"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/shared/{token}/assets/{id}/stream/master.m3u8": {
+      "get": {
+        "tags": [
+          "Public share"
+        ],
+        "summary": "HLS master playlist of a shared video",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 10,
+              "maxLength": 100
+            },
+            "required": true,
+            "name": "token",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "HLS playlist",
+            "content": {
+              "application/vnd.apple.mpegurl": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/shared/{token}/assets/{id}/stream/{q}/{file}": {
+      "get": {
+        "tags": [
+          "Public share"
+        ],
+        "summary": "HLS playlist or segment of a shared video",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 10,
+              "maxLength": 100
+            },
+            "required": true,
+            "name": "token",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^\\d{3,4}$",
+              "description": "Quality id from /playback"
+            },
+            "required": true,
+            "description": "Quality id from /playback",
+            "name": "q",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^(index\\.m3u8|\\d{1,6}\\.ts)$",
+              "description": "\"index.m3u8\" for the playlist, \"{n}.ts\" for segment n"
+            },
+            "required": true,
+            "description": "\"index.m3u8\" for the playlist, \"{n}.ts\" for segment n",
+            "name": "file",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{16}$",
+              "description": "Player id the master playlist puts in its links; keeps each viewer's conversion separate"
+            },
+            "required": false,
+            "description": "Player id the master playlist puts in its links; keeps each viewer's conversion separate",
+            "name": "v",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "MPEG-TS segment",
+            "content": {
+              "video/mp2t": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/shared/{token}/assets/{id}/original": {
       "get": {
         "tags": [
@@ -18855,6 +19779,77 @@
         }
       }
     },
+    "/api/admin/metrics": {
+      "get": {
+        "tags": [
+          "Admin: System"
+        ],
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "summary": "Live CPU, memory and GPU usage, and videos converting right now",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminMetrics"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/admin/stats": {
       "get": {
         "tags": [
@@ -19171,7 +20166,7 @@
             "apiKey": []
           }
         ],
-        "summary": "Regenerate thumbnails/metadata",
+        "summary": "Regenerate thumbnails/metadata. \"clear-encoded\" deletes video copies made by older versions (videos are now converted while watching).",
         "requestBody": {
           "required": true,
           "content": {
@@ -19185,6 +20180,7 @@
                       "missing",
                       "failed",
                       "all",
+                      "clear-encoded",
                       "transcode",
                       "hashes",
                       "places"

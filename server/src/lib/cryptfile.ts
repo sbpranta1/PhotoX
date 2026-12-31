@@ -398,8 +398,14 @@ export async function stagingOffset(path: string): Promise<number> {
   }
 }
 
-/** Append plaintext at `offset` (must equal stagingOffset). Returns the new offset. */
-export async function appendStaging(path: string, offset: number, src: ReadableStream<Uint8Array>, onBytes?: (n: number) => void): Promise<number> {
+/** Sealed chunks are written this many at a time (one system call instead of eight). */
+const WRITE_BATCH = 8
+
+/**
+ * Append plaintext at `offset` (must equal stagingOffset). Returns the new offset.
+ * `onChunk` sees the plaintext of every chunk once it is on disk, in order (used to hash while uploading).
+ */
+export async function appendStaging(path: string, offset: number, src: ReadableStream<Uint8Array>, onBytes?: (n: number) => void, onChunk?: (plain: Uint8Array) => void): Promise<number> {
   const fh = await open(path, 'r+')
   let fileKey: Buffer | undefined
   try {
@@ -412,23 +418,40 @@ export async function appendStaging(path: string, offset: number, src: ReadableS
     const buf = Buffer.allocUnsafe(h.chunkSize)
     let fill = 0
     const want = (i: number) => (i === n - 1 ? h.plainSize - i * h.chunkSize : h.chunkSize)
-    const flush = async () => {
-      const sealed = sealChunk(h, index, index === n - 1, buf.subarray(0, fill))
-      const at = HEADER_SIZE + index * (h.chunkSize + TAG)
+    // Sealed chunks waiting to be written, with their plaintext for onChunk. They are contiguous on disk.
+    let pending: { sealed: Buffer; len: number; plain: Buffer | null }[] = []
+    let pendingAt = HEADER_SIZE + index * (h.chunkSize + TAG)
+    const write = async () => {
+      if (!pending.length) return
+      const all = pending.length === 1 ? pending[0]!.sealed : Buffer.concat(pending.map((p) => p.sealed))
       let off = 0
-      while (off < sealed.length) off += (await fh.write(sealed, off, sealed.length - off, at + off)).bytesWritten
-      index++; pos += fill; fill = 0
+      while (off < all.length) off += (await fh.write(all, off, all.length - off, pendingAt + off)).bytesWritten
+      for (const p of pending) { if (p.plain) onChunk?.(p.plain); pos += p.len }
+      pendingAt += all.length
+      pending = []
     }
-    for await (const piece of src as unknown as AsyncIterable<Uint8Array>) {
-      onBytes?.(piece.byteLength)
-      let off = 0
-      while (off < piece.byteLength) {
-        if (index >= n) throw new CryptFileError('More data than the declared file size')
-        const take = Math.min(want(index) - fill, piece.byteLength - off)
-        buf.set(piece.subarray(off, off + take), fill)
-        fill += take; off += take
-        if (fill === want(index)) await flush()
+    const seal = async () => {
+      const plain = buf.subarray(0, fill)
+      // buf is reused for the next chunk, so the plaintext is copied only when someone wants to see it.
+      pending.push({ sealed: sealChunk(h, index, index === n - 1, plain), len: fill, plain: onChunk ? Buffer.from(plain) : null })
+      index++; fill = 0
+      if (pending.length >= WRITE_BATCH) await write()
+    }
+    try {
+      for await (const piece of src as unknown as AsyncIterable<Uint8Array>) {
+        onBytes?.(piece.byteLength)
+        let off = 0
+        while (off < piece.byteLength) {
+          if (index >= n) throw new CryptFileError('More data than the declared file size')
+          const take = Math.min(want(index) - fill, piece.byteLength - off)
+          buf.set(piece.subarray(off, off + take), fill)
+          fill += take; off += take
+          if (fill === want(index)) await seal()
+        }
       }
+    } finally {
+      // Whole chunks that arrived before a dropped connection are kept, so the resume starts after them.
+      await write()
     }
     // A trailing partial chunk is not written: the client resends from the returned offset.
     return pos

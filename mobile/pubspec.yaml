@@ -82,6 +82,8 @@ flutter:
   assets:
     # Privacy Policy and Terms, copied from shared/legal.json by tool/sync_legal.ts.
     - assets/legal.json
+    # The server address (PHOTOX_SERVER), read at start-up so every build has it, flag or not.
+    - config/photox.json
 
   fonts:
     - family: Inter

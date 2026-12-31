@@ -135,7 +135,7 @@ export const defaultSettings: Settings = {
     includeThumbnails: false,
   },
   transcode: {
-    policy: 'optimal', videoCodec: 'h264', resolution: '1080', quality: 23, preset: 'medium', maxBitrate: '', audioBitrate: '128k',
+    policy: 'required', videoCodec: 'h264', resolution: '1080', quality: 23, preset: 'medium', maxBitrate: '', audioBitrate: '128k',
     threads: 0, concurrency: 1, tonemap: 'hable', accel: 'none', device: '/dev/dri/renderD128', hwDecode: true, fallbackToSoftware: true,
   },
   map: {

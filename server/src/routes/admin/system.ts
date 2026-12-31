@@ -1,7 +1,7 @@
 import os from 'node:os'
 import { router } from '../../lib/router'
 import { createRoute, OpenAPIHono, z } from '@hono/zod-openapi'
-import { and, desc, eq, inArray, isNull, lt, sql } from 'drizzle-orm'
+import { and, desc, eq, inArray, isNotNull, isNull, lt, sql } from 'drizzle-orm'
 import { config } from '../../config'
 import { db, dbKind, rows, schema } from '../../db'
 import { audit } from '../../lib/audit'
@@ -13,6 +13,9 @@ import { getSettings, maskedSettings, SECRET_MASK, updateSettings } from '../../
 import { enqueue, enqueueMany } from '../../jobs/queue'
 import { resticPath } from '../../jobs/backup'
 import { releaseEngine } from '../../media/faces/engine'
+import { restartStreams } from '../../media/stream'
+import { releaseFiles } from '../../lib/blobs'
+import { metrics } from '../../lib/metrics'
 import { body, errors, json, OkSchema, secured } from '../schemas'
 
 export const adminSystemRoutes = router()
@@ -112,6 +115,8 @@ adminSystemRoutes.openapi(createRoute({
   }
   const facesWere = (await getSettings()).faces.enabled
   const next = await updateSettings(patch)
+  // Videos being watched right now switch to the new GPU/quality from their next segment.
+  if (patch.transcode) restartStreams()
   if (patch.faces?.enabled !== undefined && patch.faces.enabled !== facesWere) {
     // Switching on fetches the models (which then kicks off the first sweep); switching off just stops,
     // leaving what was found alone until someone presses "Delete all face data".
@@ -124,6 +129,31 @@ adminSystemRoutes.openapi(createRoute({
   await audit(c, 'admin.settings.updated', { details: { sections: Object.keys(patch), values: changed } })
   return c.json(maskedSettings(next), 200)
 })
+
+// ---------- Live usage ----------
+
+const nn = z.number().nullable()
+const AdminMetrics = z.object({
+  at: z.string(),
+  cpu: z.object({ percent: z.number(), cores: z.array(z.number()), count: z.number(), model: z.string(), loadAvg: z.array(z.number()), tempC: nn }),
+  memory: z.object({
+    totalBytes: z.number(), availableBytes: z.number(), usedBytes: z.number(), percent: z.number(), swapTotalBytes: z.number(), swapUsedBytes: z.number(),
+    processRssBytes: z.number().openapi({ description: 'The PhotoX server process' }), containerBytes: nn.openapi({ description: 'The whole PhotoX container (Docker), page cache included' }),
+  }),
+  gpus: z.array(z.object({
+    id: z.string(), name: z.string(), vendor: z.string(), source: z.enum(['nvidia-smi', 'sysfs']),
+    percent: nn, encoderPercent: nn, decoderPercent: nn, memoryUsedBytes: nn, memoryTotalBytes: nn, tempC: nn, powerW: nn,
+  })),
+  streams: z.array(z.object({
+    assetId: z.string(), quality: z.string(), method: z.string().nullable(), state: z.enum(['paused', 'converting', 'failed', 'idle']),
+    segment: z.number(), segments: z.number(), idleSec: z.number(),
+  })).openapi({ description: 'Videos being converted for someone watching right now' }),
+}).openapi('AdminMetrics')
+
+adminSystemRoutes.openapi(createRoute({
+  method: 'get', path: '/admin/metrics', tags: ['Admin: System'], security: secured, summary: 'Live CPU, memory and GPU usage, and videos converting right now',
+  responses: { 200: json(AdminMetrics), ...errors },
+}), async (c) => c.json(await metrics(), 200))
 
 // ---------- Stats ----------
 
@@ -205,16 +235,23 @@ adminSystemRoutes.openapi(createRoute({ method: 'post', path: '/admin/jobs/clear
 })
 
 adminSystemRoutes.openapi(createRoute({
-  method: 'post', path: '/admin/jobs/reprocess', tags: ['Admin: System'], security: secured, summary: 'Regenerate thumbnails/metadata',
-  request: { body: body(z.object({ scope: z.enum(['missing', 'failed', 'all', 'transcode', 'hashes', 'places']) })) }, responses: { 200: json(z.object({ affected: z.number() })), ...errors },
+  method: 'post', path: '/admin/jobs/reprocess', tags: ['Admin: System'], security: secured,
+  summary: 'Regenerate thumbnails/metadata. "clear-encoded" deletes video copies made by older versions (videos are now converted while watching).',
+  request: { body: body(z.object({ scope: z.enum(['missing', 'failed', 'all', 'clear-encoded', 'transcode', 'hashes', 'places']) })) }, responses: { 200: json(z.object({ affected: z.number() })), ...errors },
 }), async (c) => {
   const scope = c.req.valid('json').scope
   const a = schema.assets
   let count = 0
-  if (scope === 'transcode') {
-    const list = await db.select({ id: a.id }).from(a).where(and(eq(a.type, 'video'), isNull(a.deletedAt)))
-    await enqueueMany('video.transcode', list.map((x) => ({ assetId: x.id, force: true })), { priority: 5, maxAttempts: 2 })
+  if (scope === 'clear-encoded' || scope === 'transcode') {
+    // 'transcode' is the old name: re-encoding everything is gone, so both just remove the stored copies.
+    const list = await db.select({ id: a.id, loc: a.storageLocationId, rel: a.encodedVideoPath }).from(a).where(isNotNull(a.encodedVideoPath))
+    if (list.length) await db.update(a).set({ encodedVideoPath: null }).where(isNotNull(a.encodedVideoPath))
+    const byLoc = new Map<string, string[]>()
+    for (const x of list) byLoc.set(x.loc, [...(byLoc.get(x.loc) ?? []), x.rel!])
+    let freed = 0
+    for (const [loc, rels] of byLoc) freed += await releaseFiles(loc, rels)
     count = list.length
+    await audit(c, 'admin.video.clear-encoded', { details: { count, freedBytes: freed } })
   } else if (scope === 'hashes') {
     const list = await db.select({ id: a.id }).from(a).where(and(eq(a.type, 'image'), isNull(a.phash), eq(a.status, 'ready')))
     await enqueueMany('asset.hash', list.map((x) => ({ assetId: x.id })), { priority: 1 })

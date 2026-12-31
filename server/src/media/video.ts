@@ -1,27 +1,16 @@
-import { randomUUID } from 'node:crypto'
-import { mkdir, readdir, readFile, readlink, rm } from 'node:fs/promises'
-import { basename, dirname, join } from 'node:path'
-import { and, eq } from 'drizzle-orm'
-import { releaseFiles } from '../lib/blobs'
-import { db, schema } from '../db'
-import type { Asset } from '../db/schema'
-import { absPath, getLocation } from '../lib/storage'
-import { getSettings, type HwAccel, type TranscodeSettings } from '../lib/settings'
-import { encryptFile } from '../lib/cryptfile'
-import { FFMPEG_HTTP_INPUT, plainUrl } from '../lib/plainserve'
-import { config } from '../config'
-import { demuxerFor } from './mime'
+import { readdir, readFile, readlink } from 'node:fs/promises'
+import { basename, join } from 'node:path'
+import type { HwAccel, TranscodeSettings } from '../lib/settings'
+import { FFMPEG_HTTP_INPUT } from '../lib/plainserve'
 
 export const ffmpegPath = () => Bun.which('ffmpeg')
 export const ffprobePath = () => Bun.which('ffprobe')
-
-export const encodedPath = (a: Pick<Asset, 'id' | 'ownerId'>) => `encoded/${a.ownerId}/${a.id.slice(0, 2)}/${a.id}.mp4`
 
 export type VideoProbe = {
   format: string
   durationSec: number
   bitRate: number
-  video: { codec: string; profile?: string; pixFmt: string; width: number; height: number; rotation: number; bitRate: number; fps: number; transfer?: string; primaries?: string } | null
+  video: { codec: string; profile?: string; pixFmt: string; width: number; height: number; rotation: number; bitRate: number; fps: number; transfer?: string; primaries?: string; durationSec?: number } | null
   audio: { codec: string; channels: number; bitRate: number } | null
 }
 
@@ -49,7 +38,7 @@ export async function probeVideo(input: string, demuxer?: string): Promise<Video
       video: vs ? {
         codec: vs.codec_name, profile: vs.profile, pixFmt: vs.pix_fmt ?? '', width: vs.width, height: vs.height,
         rotation: ((Math.round(rot) % 360) + 360) % 360, bitRate: Number(vs.bit_rate) || 0, fps: fd ? fn / fd : 0,
-        transfer: vs.color_transfer, primaries: vs.color_primaries,
+        transfer: vs.color_transfer, primaries: vs.color_primaries, durationSec: Number(vs.duration) || undefined,
       } : null,
       audio: as ? { codec: as.codec_name, channels: Number(as.channels) || 0, bitRate: Number(as.bit_rate) || 0 } : null,
     }
@@ -120,34 +109,54 @@ export const encoderFor = (accel: HwAccel, codec: TranscodeSettings['videoCodec'
 const NV_PRESET: Record<string, string> = { ultrafast: 'p1', superfast: 'p2', veryfast: 'p3', faster: 'p3', fast: 'p4', medium: 'p5', slow: 'p6', slower: 'p7', veryslow: 'p7' }
 const AMF_QUALITY: Record<string, string> = { ultrafast: 'speed', superfast: 'speed', veryfast: 'speed', faster: 'speed', fast: 'balanced', medium: 'balanced', slow: 'quality', slower: 'quality', veryslow: 'quality' }
 
-export type BuildInput = { input: string; inputArgs?: string[]; output: string; probe: VideoProbe; settings: TranscodeSettings; accel: HwAccel; hwDecode: boolean }
+/** Live HLS output for playback (media/stream.ts): fixed-length segments, so a run can start at any segment. */
+export type StreamOut = {
+  /** Folder for the numbered segments (s00000.ts, ...). `output` is ffmpeg's own playlist. */
+  dir: string
+  /** Shorter side of the rendition in pixels (never upscaled). */
+  height: number
+  /** Peak video bitrate in bits/s. */
+  bitrate: number
+  /** First segment of this run: ffmpeg seeks to startSeg * segSec and numbers segments from there. */
+  startSeg: number
+  segSec: number
+}
+
+export type BuildInput = { input: string; inputArgs?: string[]; output: string; probe: VideoProbe; settings: TranscodeSettings; accel: HwAccel; hwDecode: boolean; stream?: StreamOut }
+
+/** CPU presets slower than this can't keep up with someone watching, so live conversion caps them. */
+const LIVE_PRESETS = new Set(['ultrafast', 'superfast', 'veryfast', 'faster'])
 
 /**
  * Build the ffmpeg argument list (without the ffmpeg binary itself). Pure function so it can be unit tested.
  * Full GPU path decodes, scales and encodes on the GPU. The hybrid path decodes on the CPU (needed for rotated
  * or HDR sources, and for codecs the GPU can't decode), then uploads frames to the GPU encoder.
  */
-export function buildTranscodeArgs({ input, inputArgs = [], output, probe, settings: s, accel, hwDecode }: BuildInput): string[] {
+export function buildTranscodeArgs({ input, inputArgs = [], output, probe, settings: s, accel, hwDecode, stream: st }: BuildInput): string[] {
   const disp = displaySize(probe)
-  const out = targetSize(disp.width, disp.height, s.resolution)
+  const out = targetSize(disp.width, disp.height, st ? (String(st.height) as TranscodeSettings['resolution']) : s.resolution)
   const hdr = isHdr(probe) && s.tonemap !== 'disabled'
   // GPU decode can't apply rotation or our software tonemap, so those sources decode on the CPU.
   const gpuDecode = hwDecode && accel !== 'none' && accel !== 'amf' && accel !== 'v4l2m2m' && probe.video!.rotation === 0 && !hdr
-  const enc = encoderFor(accel, s.videoCodec)
-  const a: string[] = ['-nostdin', '-y', '-hide_banner', '-v', 'error', '-progress', 'pipe:1', '-nostats']
-  const swFilters: string[] = []
-  if (hdr) swFilters.push(`zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=${s.tonemap}:desat=0,zscale=t=bt709:m=bt709:r=tv`)
+  // Streams are always H.264 in MPEG-TS: the one combination every browser, phone and TV plays.
+  const codec: TranscodeSettings['videoCodec'] = st ? 'h264' : s.videoCodec
+  const enc = encoderFor(accel, codec)
+  const a: string[] = st ? ['-nostdin', '-y', '-hide_banner', '-v', 'error', '-nostats'] : ['-nostdin', '-y', '-hide_banner', '-v', 'error', '-progress', 'pipe:1', '-nostats']
+  const startSec = st ? st.startSeg * st.segSec : 0
+  // Seek before the input: fast, and still frame-accurate because ffmpeg decodes from the keyframe before.
+  const seek = startSec > 0 ? ['-ss', startSec.toFixed(3)] : []
   const needScale = out.width !== disp.width || out.height !== disp.height
+  // Scale first, then tone map: tone mapping is the slow part, so it runs on the smaller picture.
+  const tone = hdr ? `zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=${s.tonemap}:desat=0,zscale=t=bt709:m=bt709:r=tv` : ''
+  const sw = (flags: string, tail: string[]) => [needScale ? `scale=${out.width}:${out.height}:flags=${flags}` : '', tone, ...tail].filter(Boolean).join(',')
   let vf: string
 
   switch (accel) {
     case 'vaapi': {
       a.push('-init_hw_device', `vaapi=va:${s.device || '/dev/dri/renderD128'}`, '-filter_hw_device', 'va')
       if (gpuDecode) a.push('-hwaccel', 'vaapi', '-hwaccel_device', 'va', '-hwaccel_output_format', 'vaapi')
-      a.push(...inputArgs, '-i', input)
-      vf = gpuDecode
-        ? `scale_vaapi=w=${out.width}:h=${out.height}:format=nv12`
-        : [...swFilters, needScale ? `scale=${out.width}:${out.height}:flags=bicubic` : '', 'format=nv12', 'hwupload'].filter(Boolean).join(',')
+      a.push(...seek, ...inputArgs, '-i', input)
+      vf = gpuDecode ? `scale_vaapi=w=${out.width}:h=${out.height}:format=nv12` : sw('bicubic', ['format=nv12', 'hwupload'])
       break
     }
     case 'qsv': {
@@ -156,37 +165,38 @@ export function buildTranscodeArgs({ input, inputArgs = [], output, probe, setti
       else a.push('-init_hw_device', 'qsv=hw')
       a.push('-filter_hw_device', 'hw')
       if (gpuDecode) a.push('-hwaccel', 'qsv', '-hwaccel_device', 'hw', '-hwaccel_output_format', 'qsv')
-      a.push(...inputArgs, '-i', input)
-      vf = gpuDecode
-        ? `scale_qsv=w=${out.width}:h=${out.height}:format=nv12`
-        : [...swFilters, needScale ? `scale=${out.width}:${out.height}:flags=bicubic` : '', 'format=nv12', 'hwupload=extra_hw_frames=64'].filter(Boolean).join(',')
+      a.push(...seek, ...inputArgs, '-i', input)
+      vf = gpuDecode ? `scale_qsv=w=${out.width}:h=${out.height}:format=nv12` : sw('bicubic', ['format=nv12', 'hwupload=extra_hw_frames=64'])
       break
     }
     case 'nvenc': {
       const gpu = /^\d+$/.test(s.device) ? s.device : '0'
       if (gpuDecode) a.push('-hwaccel', 'cuda', '-hwaccel_device', gpu, '-hwaccel_output_format', 'cuda')
-      a.push(...inputArgs, '-i', input)
-      vf = gpuDecode
-        ? `scale_cuda=w=${out.width}:h=${out.height}:format=yuv420p`
-        : [...swFilters, needScale ? `scale=${out.width}:${out.height}:flags=bicubic` : '', 'format=yuv420p'].filter(Boolean).join(',')
+      a.push(...seek, ...inputArgs, '-i', input)
+      vf = gpuDecode ? `scale_cuda=w=${out.width}:h=${out.height}:format=yuv420p` : sw('bicubic', ['format=yuv420p'])
       break
     }
     default: {
-      a.push(...inputArgs, '-i', input)
-      vf = [...swFilters, needScale ? `scale=${out.width}:${out.height}:flags=lanczos` : '', accel === 'none' ? 'format=yuv420p' : 'format=nv12'].filter(Boolean).join(',')
+      a.push(...seek, ...inputArgs, '-i', input)
+      vf = sw(st ? 'bicubic' : 'lanczos', [accel === 'none' ? 'format=yuv420p' : 'format=nv12'])
     }
   }
 
-  a.push('-map', '0:v:0', '-map', '0:a:0?', '-map_metadata', '0', '-vf', vf, '-c:v', enc)
-  const cap = parseBitrate(s.maxBitrate)
+  a.push('-map', '0:v:0', '-map', '0:a:0?')
+  if (!st) a.push('-map_metadata', '0')
+  a.push('-vf', vf, '-c:v', enc)
+  // A stream always has a ceiling, so the quality menu and the player's bandwidth guess mean something.
+  const cap = st ? st.bitrate : parseBitrate(s.maxBitrate)
   const q = String(s.quality)
+  const preset = st && !LIVE_PRESETS.has(s.preset) ? 'veryfast' : s.preset
   switch (accel) {
     case 'none':
-      a.push('-preset', s.preset, '-crf', q)
-      if (s.videoCodec === 'hevc') a.push('-x265-params', 'log-level=error')
-      if (s.videoCodec === 'h264') a.push('-profile:v', 'high')
+      a.push('-preset', preset, '-crf', q)
+      if (codec === 'hevc') a.push('-x265-params', 'log-level=error')
+      if (codec === 'h264') a.push('-profile:v', 'high')
       if (s.threads > 0) a.push('-threads', String(s.threads))
       if (cap) a.push('-maxrate', String(cap), '-bufsize', String(cap * 2))
+      if (st) a.push('-forced-idr', '1')
       break
     case 'vaapi':
       if (cap) a.push('-rc_mode', 'VBR', '-b:v', String(Math.round(cap * 0.8)), '-maxrate', String(cap), '-bufsize', String(cap * 2))
@@ -196,25 +206,43 @@ export function buildTranscodeArgs({ input, inputArgs = [], output, probe, setti
       a.push('-preset', s.preset === 'ultrafast' || s.preset === 'superfast' ? 'veryfast' : s.preset === 'slower' ? 'slow' : s.preset)
       if (cap) a.push('-b:v', String(Math.round(cap * 0.8)), '-maxrate', String(cap), '-bufsize', String(cap * 2))
       else a.push('-global_quality', q)
+      if (st) a.push('-forced_idr', '1')
       break
     case 'nvenc':
       a.push('-preset', NV_PRESET[s.preset] ?? 'p5', '-tune', 'hq', '-rc', 'vbr', '-cq', q, '-b:v', '0')
       if (cap) a.push('-maxrate', String(cap), '-bufsize', String(cap * 2))
+      if (st) a.push('-forced-idr', '1')
       break
     case 'amf':
-      a.push('-quality', AMF_QUALITY[s.preset] ?? 'balanced', '-rc', 'cqp', '-qp_i', q, '-qp_p', q, '-qp_b', q)
+      if (st) a.push('-quality', AMF_QUALITY[s.preset] ?? 'balanced', '-rc', 'vbr_peak', '-b:v', String(Math.round(cap * 0.8)), '-maxrate', String(cap))
+      else a.push('-quality', AMF_QUALITY[s.preset] ?? 'balanced', '-rc', 'cqp', '-qp_i', q, '-qp_p', q, '-qp_b', q)
       break
     case 'v4l2m2m':
       a.push('-b:v', String(cap || Math.max(2e6, out.width * out.height * 4)))
       break
   }
-  if (s.videoCodec === 'hevc') a.push('-tag:v', 'hvc1')
-  else a.push('-tag:v', 'avc1')
-  // Keep AAC as-is; convert everything else to stereo AAC.
-  if (probe.audio?.codec === 'aac') a.push('-c:a', 'copy')
-  else a.push('-c:a', 'aac', '-b:a', s.audioBitrate || '128k', '-ac', '2')
+  if (st) {
+    // A keyframe exactly every segSec seconds: segment N always starts at N * segSec, whichever run made it.
+    const fps = probe.video!.fps > 0 && probe.video!.fps <= 120 ? probe.video!.fps : 30
+    const gop = String(Math.max(1, Math.round(fps * st.segSec)))
+    a.push('-g', gop, '-keyint_min', gop, '-force_key_frames', `expr:gte(t,n_forced*${st.segSec})`)
+    // Segments are cut at video keyframes, so audio is always re-encoded to stay in step.
+    a.push('-c:a', 'aac', '-b:a', s.audioBitrate || '128k', '-ac', '2')
+  } else {
+    if (codec === 'hevc') a.push('-tag:v', 'hvc1')
+    else a.push('-tag:v', 'avc1')
+    // Keep AAC as-is; convert everything else to stereo AAC.
+    if (probe.audio?.codec === 'aac') a.push('-c:a', 'copy')
+    else a.push('-c:a', 'aac', '-b:a', s.audioBitrate || '128k', '-ac', '2')
+  }
   if (hdr || accel === 'none' || !gpuDecode) a.push('-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709')
-  a.push('-movflags', '+faststart', '-f', 'mp4', output)
+  if (st) {
+    a.push('-max_muxing_queue_size', '1024', '-f', 'hls', '-hls_time', String(st.segSec), '-hls_list_size', '0', '-hls_playlist_type', 'event',
+      '-hls_flags', 'temp_file+independent_segments', '-hls_segment_type', 'mpegts', '-start_number', String(st.startSeg),
+      '-hls_segment_filename', join(st.dir, 's%05d.ts'), '-output_ts_offset', startSec.toFixed(3), output)
+  } else {
+    a.push('-movflags', '+faststart', '-f', 'mp4', output)
+  }
   return a
 }
 
@@ -263,69 +291,6 @@ export async function runFfmpeg(args: string[], durationSec: number, onProgress?
   return { ok: code === 0, code, stderr, ms: Date.now() - t0 }
 }
 
-/** Job body: create (or skip) the browser-friendly rendition of one video. */
-export async function transcodeAsset(assetId: string, progress: (p: Record<string, unknown>) => Promise<void>, force = false) {
-  const [asset] = await db.select().from(schema.assets).where(eq(schema.assets.id, assetId))
-  if (!asset || asset.type !== 'video') return
-  if (!ffmpegPath()) { await progress({ skipped: 'ffmpeg is not installed' }); return }
-  const loc = await getLocation(asset.storageLocationId)
-  const src = absPath(loc, asset.originalPath)
-  const demuxer = demuxerFor(asset.mimeType)
-  // ffmpeg reads the decrypted original over loopback; nothing plain is written next to the library.
-  const input = plainUrl(src)
-  try {
-    await transcodeFrom(asset, loc, input.url, demuxer, progress, force)
-  } finally {
-    input.release()
-  }
-}
-
-async function transcodeFrom(asset: Asset, loc: Awaited<ReturnType<typeof getLocation>>, url: string, demuxer: string | undefined, progress: (p: Record<string, unknown>) => Promise<void>, force: boolean) {
-  const s = (await getSettings()).transcode
-  const probe = await probeVideo(url, demuxer)
-  if (!probe?.video) { await progress({ skipped: 'no video stream found' }); return }
-  const reason = force && s.policy !== 'disabled' ? 'forced' : transcodeReason(probe, s)
-  const rel = encodedPath(asset)
-  const outAbs = absPath(loc, rel)
-  // Every row that shares this original (Duo, same file uploaded twice) shares the rendition too.
-  const sameFile = and(eq(schema.assets.storageLocationId, asset.storageLocationId), eq(schema.assets.originalPath, asset.originalPath))!
-  if (!reason) {
-    // Original is fine: drop any stale rendition.
-    if (asset.encodedVideoPath) {
-      await db.update(schema.assets).set({ encodedVideoPath: null, updatedAt: new Date() }).where(sameFile)
-      await releaseFiles(asset.storageLocationId, [asset.encodedVideoPath])
-    }
-    await progress({ skipped: 'original already plays in browsers' })
-    return
-  }
-  await mkdir(dirname(outAbs), { recursive: true })
-  // ffmpeg needs a seekable output for +faststart, so the encode lands in the private temp folder
-  // (on tmpfs or the encrypted volume in the recommended setup) and is encrypted into place right after.
-  await mkdir(config.plainTmpDir, { recursive: true, mode: 0o700 })
-  const tmp = join(config.plainTmpDir, `${randomUUID()}.mp4`)
-  const plans = encodePlans({ input: url, inputArgs: urlInputArgs(demuxer), output: tmp, probe, settings: s })
-  const errors: string[] = []
-  for (const plan of plans) {
-    await progress({ percent: 0, method: plan.label, reason })
-    const r = await runFfmpeg(plan.args, probe.durationSec, (f, speed) => { void progress({ percent: Math.round(f * 100), method: plan.label, speed, reason }) })
-    if (r.ok && Bun.file(tmp).size > 0) {
-      try { await encryptFile(tmp, outAbs) } finally { await rm(tmp, { force: true }) }
-      const before = await db.select({ p: schema.assets.encodedVideoPath }).from(schema.assets).where(sameFile)
-      await db.update(schema.assets).set({ encodedVideoPath: rel, updatedAt: new Date() }).where(sameFile)
-      await releaseFiles(asset.storageLocationId, before.map((b) => b.p).filter((p) => p !== rel))
-      await progress({ percent: 100, method: plan.label, reason, seconds: Math.round(r.ms / 1000) })
-      return
-    }
-    await rm(tmp, { force: true })
-    errors.push(`${plan.label}: ${r.stderr || `exit code ${r.code}`}`)
-    console.warn(`[transcode] ${asset.id} ${plan.label} failed: ${r.stderr.split('\n').pop()}`)
-  }
-  const hint = errors.some((e) => /No space left on device/i.test(e))
-    ? `\nThe temporary space (${config.plainTmpDir}) is full: raise PHOTOX_TMPFS_SIZE in .env, or lower the transcode resolution or quality.`
-    : ''
-  throw new Error(`All transcode attempts failed for ${basename(asset.originalPath)}${hint}\n${errors.join('\n\n')}`)
-}
-
 // ---------- Hardware detection (admin "Video transcoding" page) ----------
 
 const VENDORS: Record<string, string> = { '0x1002': 'AMD', '0x8086': 'Intel', '0x10de': 'NVIDIA', '0x1af4': 'Virtio', '0x15ad': 'VMware' }
@@ -354,7 +319,7 @@ export async function listGpuDevices(): Promise<GpuDevice[]> {
   return out
 }
 
-async function runTool(cmd: string[], timeoutMs: number): Promise<{ code: number; stdout: string; stderr: string }> {
+export async function runTool(cmd: string[], timeoutMs: number): Promise<{ code: number; stdout: string; stderr: string }> {
   try {
     const p = Bun.spawn(cmd, { stdout: 'pipe', stderr: 'pipe', stdin: 'ignore' })
     const t = setTimeout(() => p.kill(), timeoutMs)

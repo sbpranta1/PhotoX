@@ -3096,7 +3096,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Video for playback: the browser-friendly MP4 when one was made, else the original (supports Range) */
+        /** The video file as stored, for players that can play it (supports Range). Use /playback to decide between this and the converted stream. */
         get: {
             parameters: {
                 query?: never;
@@ -3121,6 +3121,235 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content?: never;
+                };
+                /** @description Bad request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Not signed in */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/assets/{id}/playback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** How to play a video: the original as it is, or a stream converted while watching (when the device cannot play it or the connection is slow) */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Playback"];
+                    };
+                };
+                /** @description Bad request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Not signed in */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/assets/{id}/stream/master.m3u8": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** HLS master playlist (one entry per quality). Converted on the fly with the current video settings. */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description HLS playlist */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/vnd.apple.mpegurl": string;
+                    };
+                };
+                /** @description Bad request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Not signed in */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/assets/{id}/stream/{q}/{file}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** HLS playlist ("index.m3u8") or segment ("{n}.ts") of one quality. 503 STREAM_BUSY means try again shortly. */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description Player id the master playlist puts in its links; keeps each viewer's conversion separate */
+                    v?: string;
+                };
+                header?: never;
+                path: {
+                    id: string;
+                    /** @description Quality id from /playback */
+                    q: string;
+                    /** @description "index.m3u8" for the playlist, "{n}.ts" for segment n */
+                    file: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description MPEG-TS segment */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "video/mp2t": string;
+                    };
                 };
                 /** @description Bad request */
                 400: {
@@ -7200,6 +7429,238 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/shared/{token}/assets/{id}/playback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** How to play a shared video (see /assets/{id}/playback) */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    token: string;
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Playback"];
+                    };
+                };
+                /** @description Bad request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Not signed in */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/shared/{token}/assets/{id}/stream/master.m3u8": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** HLS master playlist of a shared video */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    token: string;
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description HLS playlist */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/vnd.apple.mpegurl": string;
+                    };
+                };
+                /** @description Bad request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Not signed in */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/shared/{token}/assets/{id}/stream/{q}/{file}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** HLS playlist or segment of a shared video */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description Player id the master playlist puts in its links; keeps each viewer's conversion separate */
+                    v?: string;
+                };
+                header?: never;
+                path: {
+                    token: string;
+                    id: string;
+                    /** @description Quality id from /playback */
+                    q: string;
+                    /** @description "index.m3u8" for the playlist, "{n}.ts" for segment n */
+                    file: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description MPEG-TS segment */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "video/mp2t": string;
+                    };
+                };
+                /** @description Bad request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Not signed in */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/shared/{token}/assets/{id}/original": {
         parameters: {
             query?: never;
@@ -11091,6 +11552,78 @@ export interface paths {
         };
         trace?: never;
     };
+    "/api/admin/metrics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Live CPU, memory and GPU usage, and videos converting right now */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AdminMetrics"];
+                    };
+                };
+                /** @description Bad request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Not signed in */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/stats": {
         parameters: {
             query?: never;
@@ -11392,7 +11925,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Regenerate thumbnails/metadata */
+        /** Regenerate thumbnails/metadata. "clear-encoded" deletes video copies made by older versions (videos are now converted while watching). */
         post: {
             parameters: {
                 query?: never;
@@ -11404,7 +11937,7 @@ export interface paths {
                 content: {
                     "application/json": {
                         /** @enum {string} */
-                        scope: "missing" | "failed" | "all" | "transcode" | "hashes" | "places";
+                        scope: "missing" | "failed" | "all" | "clear-encoded" | "transcode" | "hashes" | "places";
                     };
                 };
             };
@@ -13632,6 +14165,49 @@ export interface components {
             /** @enum {string} */
             action: "favorite" | "unfavorite" | "archive" | "unarchive" | "trash" | "restore" | "delete" | "lock" | "unlock";
         };
+        Playback: {
+            /**
+             * @description Admin setting for when to convert
+             * @enum {string}
+             */
+            policy: "disabled" | "required" | "optimal" | "all";
+            /** @description Play the converted stream even if the original would play (admin chose "every video", or "too large" and it is) */
+            preferStream: boolean;
+            original: {
+                /** @description Container type to test with canPlayType / MediaSource */
+                mime: string;
+                /** @description RFC 6381 codecs ("avc1.640028,mp4a.40.2"), null if unknown */
+                codecs: string | null;
+                width: number;
+                height: number;
+                durationSec: number;
+                /** @description Bits per second of the whole file */
+                bitrate: number;
+                hdr: boolean;
+                /** @description Every browser and phone can play the original as it is. When false, still ask the device: many play HEVC or 10-bit video. */
+                compatible: boolean;
+                /** @description Why it may not play everywhere */
+                reason: string | null;
+            };
+            stream: {
+                /** @description The server can convert this video while it plays */
+                available: boolean;
+                qualities: {
+                    /** @description Quality id used in stream URLs, the height of the shorter side ("720") */
+                    id: string;
+                    width: number;
+                    height: number;
+                    /** @description Video bits per second */
+                    bitrate: number;
+                }[];
+            };
+            urls: {
+                /** @description Plays the file as stored (supports Range) */
+                original: string;
+                /** @description HLS master playlist, converted on the fly */
+                hls: string | null;
+            };
+        };
         /** @description Slider values suggested from the histogram. Only the sliders worth moving are present. */
         EnhanceSuggestion: {
             exposure?: number;
@@ -14543,6 +15119,54 @@ export interface components {
                 operatorName?: string;
                 contactEmail?: string | "";
             };
+        };
+        AdminMetrics: {
+            at: string;
+            cpu: {
+                percent: number;
+                cores: number[];
+                count: number;
+                model: string;
+                loadAvg: number[];
+                tempC: number | null;
+            };
+            memory: {
+                totalBytes: number;
+                availableBytes: number;
+                usedBytes: number;
+                percent: number;
+                swapTotalBytes: number;
+                swapUsedBytes: number;
+                /** @description The PhotoX server process */
+                processRssBytes: number;
+                /** @description The whole PhotoX container (Docker), page cache included */
+                containerBytes: number | null;
+            };
+            gpus: {
+                id: string;
+                name: string;
+                vendor: string;
+                /** @enum {string} */
+                source: "nvidia-smi" | "sysfs";
+                percent: number | null;
+                encoderPercent: number | null;
+                decoderPercent: number | null;
+                memoryUsedBytes: number | null;
+                memoryTotalBytes: number | null;
+                tempC: number | null;
+                powerW: number | null;
+            }[];
+            /** @description Videos being converted for someone watching right now */
+            streams: {
+                assetId: string;
+                quality: string;
+                method: string | null;
+                /** @enum {string} */
+                state: "paused" | "converting" | "failed" | "idle";
+                segment: number;
+                segments: number;
+                idleSec: number;
+            }[];
         };
         AdminStats: {
             users: {

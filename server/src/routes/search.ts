@@ -12,6 +12,7 @@ import { librarySql, scopeOf } from '../lib/access'
 import { findTrips, type TripPhoto } from '../media/trips'
 import { buildMemoryFeed, type FeedPhoto } from '../media/memories'
 import { facesReady } from '../media/faces'
+import { lookAlikeGroups, searchSmart } from '../media/smart'
 import { peopleMatching, peopleSuggestions, personFilterSql } from './people'
 
 export const searchRoutes = router()
@@ -30,7 +31,7 @@ const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(isCalendarDate, { mes
 // ---------- Search ----------
 
 const SearchQuery = z.object({
-  q: z.string().max(200).optional().openapi({ description: "Words to find in file name, caption, camera, lens, place or a person's name. A 4-digit number also matches the year." }),
+  q: z.string().max(200).optional().openapi({ description: "Words to find in file name, caption, camera, lens, place or a person's name. A 4-digit number also matches the year. With Smart search on, also what is in the picture (\"beach\", \"food\", \"screenshot\")." }),
   dateFrom: day.optional(), dateTo: day.optional().openapi({ description: 'Inclusive' }),
   type: z.enum(['image', 'video']).optional(),
   camera: z.string().max(200).optional().openapi({ description: 'Exact camera model' }),
@@ -46,12 +47,16 @@ const SearchQuery = z.object({
 searchRoutes.openapi(createRoute({
   method: 'get', path: '/search', tags: ['Search'], security: secured, summary: 'Search your library (and your Duo partner\'s shared photos)',
   request: { query: SearchQuery },
-  responses: { 200: json(z.object({ items: z.array(TimelineAsset), total: z.number(), nextCursor: z.number().nullable() }).openapi('SearchResult')), ...errors },
+  responses: { 200: json(z.object({
+    items: z.array(TimelineAsset), total: z.number(), nextCursor: z.number().nullable(),
+    smart: z.boolean().openapi({ description: 'Photos were also matched by what is in them (Smart search)' }),
+  }).openapi('SearchResult')), ...errors },
 }), async (c) => {
   const q = c.req.valid('query')
   const s = await scopeOf(c)
   const conds: (SQL | undefined)[] = [librarySql(s, q.who, q.includeArchived === 'true')]
   const faces = await facesReady()
+  const wordConds: (SQL | undefined)[] = []
   for (const word of (q.q ?? '').trim().split(/\s+/).filter(Boolean).slice(0, 8)) {
     const like = `%${esc(word)}%`
     // A word that is somebody's name finds their photos too.
@@ -62,8 +67,16 @@ searchRoutes.openapi(createRoute({
       /^\d{4}$/.test(word) ? sql`extract(year from ${a.takenAt}) = ${Number(word)}` : undefined,
       ...named.map((id) => personFilterSql(id)),
     )
-    conds.push(anyField)
+    wordConds.push(anyField)
   }
+  // Smart search: the whole phrase against what is in each picture. A photo matches by its words (all of
+  // them, as before) or by its content; word matches are listed first, then content matches best first.
+  const text = and(...wordConds)
+  const content = q.q?.trim() ? await searchSmart([s.uid, ...(s.partner ? [s.partner.id] : [])], q.q) : []
+  const ranked = content.length ? sql`${`{${content.map((h) => h.id).join(',')}}`}::uuid[]` : null
+  if (ranked && text) conds.push(or(text, sql`${a.id} = any(${ranked})`))
+  else if (ranked) conds.push(sql`${a.id} = any(${ranked})`)
+  else if (text) conds.push(text)
   if (q.dateFrom) conds.push(gte(a.takenAt, `${q.dateFrom} 00:00:00`))
   if (q.dateTo) conds.push(lt(a.takenAt, sql`(${q.dateTo}::date + 1)::timestamp`))
   if (q.type) conds.push(eq(a.type, q.type))
@@ -76,9 +89,12 @@ searchRoutes.openapi(createRoute({
   if (q.person) conds.push(faces ? personFilterSql(q.person) : sql`false`)
   const where = and(...conds)
   const [{ n }] = await db.select({ n: sql<number>`count(*)::int` }).from(a).where(where)
-  const list = await db.select(timelineCols).from(a).where(where).orderBy(desc(a.takenAt), desc(a.id)).limit(q.limit).offset(q.cursor)
+  const order = ranked
+    ? [...(text ? [sql`case when ${text} then 0 else 1 end`] : []), sql`array_position(${ranked}, ${a.id}) nulls last`, desc(a.takenAt), desc(a.id)]
+    : [desc(a.takenAt), desc(a.id)]
+  const list = await db.select(timelineCols).from(a).where(where).orderBy(...order).limit(q.limit).offset(q.cursor)
   const next = q.cursor + list.length
-  return c.json({ items: list.map((r) => toTimeline(r, s.uid)), total: n, nextCursor: next < n ? next : null }, 200)
+  return c.json({ items: list.map((r) => toTimeline(r, s.uid)), total: n, nextCursor: next < n ? next : null, smart: content.length > 0 }, 200)
 })
 
 const Count = z.object({ value: z.string(), label: z.string(), count: z.number() })
@@ -291,9 +307,12 @@ const DupAsset = TimelineAsset.extend({ originalFilename: z.string(), sizeBytes:
 const DupGroup = z.object({ key: z.string(), suggestedKeepId: z.string(), assets: z.array(DupAsset) }).openapi('DuplicateGroup')
 
 searchRoutes.openapi(createRoute({
-  method: 'get', path: '/duplicates', tags: ['Duplicates'], security: secured, summary: 'Groups of look-alike photos (resized copies, re-saves, burst shots)',
+  method: 'get', path: '/duplicates', tags: ['Duplicates'], security: secured, summary: 'Groups of look-alike photos (resized copies, re-saves, edits, burst shots)',
   request: { query: z.object({ threshold: z.coerce.number().int().min(0).max(12).default(5).openapi({ description: 'Max differing bits of the 64-bit image hash (0 = identical looking)' }) }) },
-  responses: { 200: json(z.object({ groups: z.array(DupGroup), hashed: z.number(), unhashed: z.number() }).openapi('DuplicatesResult')), ...errors },
+  responses: { 200: json(z.object({
+    groups: z.array(DupGroup), hashed: z.number(), unhashed: z.number(),
+    smart: z.boolean().openapi({ description: 'Smart search vectors were used too (edited copies, burst shots)' }),
+  }).openapi('DuplicatesResult')), ...errors },
 }), async (c) => {
   const s = await scopeOf(c)
   const uid = s.uid
@@ -304,7 +323,10 @@ searchRoutes.openapi(createRoute({
     .from(a).where(and(scope, eq(a.type, 'image'), isNotNull(a.phash)))
   const [{ n: unhashed }] = await db.select({ n: sql<number>`count(*)::int` }).from(a).where(and(scope, eq(a.type, 'image'), isNull(a.phash)))
   const dismissed = new Set((await db.select({ k: schema.duplicateDismissals.groupKey }).from(schema.duplicateDismissals).where(eq(schema.duplicateDismissals.ownerId, uid))).map((r) => r.k))
-  const groups = groupSimilar(list.map((r) => r.phash!), threshold).map((idx) => {
+  const hashGroups = groupSimilar(list.map((r) => r.phash!), threshold)
+  // With Smart search on, photos that look alike to the model join in: edits, crops, filters, bursts.
+  const { groups: found, smart } = await lookAlikeGroups(list.map((r) => ({ id: r.id, takenAt: r.takenAt, phash: r.phash })), hashGroups, threshold)
+  const groups = found.map((idx) => {
     const members = idx.map((i) => list[i])
     const key = sha256(members.map((m) => m.id).sort().join(',')).slice(0, 32)
     // Keep the biggest picture (one of mine: a partner's copy can't be trashed from here); break ties by file size.
@@ -315,7 +337,7 @@ searchRoutes.openapi(createRoute({
     }
   }).filter((g) => !dismissed.has(g.key))
   groups.sort((x, y) => y.assets[0].takenAt.localeCompare(x.assets[0].takenAt))
-  return c.json({ groups: groups.slice(0, 500), hashed: list.length, unhashed }, 200)
+  return c.json({ groups: groups.slice(0, 500), hashed: list.length, unhashed, smart }, 200)
 })
 
 searchRoutes.openapi(createRoute({

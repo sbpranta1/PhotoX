@@ -2,11 +2,11 @@
 
 A self-hosted, invite-only Google Photos replacement for a family, running on your own Debian server. Your photos stay on your disks; nobody can sign up unless you invite them.
 
-**What it does today (v0.7.2)**
+**What it does today (v0.8.0)**
 - **One-command install and rebuild**: `sudo bash install.sh` sets up a fresh Debian or Ubuntu server (drives, Docker, access from outside, server hardening) after asking a few questions, and `install.sh --restore` brings everything back after the system drive dies. See [Quick install](#quick-install-one-command).
 - **Encrypted at rest**: every photo, video, thumbnail and backup dump is encrypted on disk (AES-256-GCM) with a key that only exists in memory after you type the passphrase. A stolen PC or copied drive gives nothing away. Uploads are checked by their real content and scanned for viruses (ClamAV). See [Security](#security-how-your-photos-are-protected).
 - Upload from the browser with duplicate detection, a justified timeline, full-screen viewer, albums, favorites, archive, trash and zip downloads.
-- Map of your photos (OpenStreetMap or **Google Maps**), search by text, date, place, camera and type, an Explore page, "on this day" memories, and a near-duplicate finder.
+- Map of your photos (OpenStreetMap or **Google Maps**), search by text, date, place, camera and type (and, opt-in, by what is in a photo), an Explore page, "on this day" memories, and a near-duplicate finder.
 - Videos play as they are; only when a device can't play one, or the connection is too slow, PhotoX converts it **while it is being watched** (HLS, several qualities), with GPU acceleration (VAAPI, Quick Sync, NVENC, AMF). Nothing is converted at upload.
 - Albums shared with family (view only, or can add photos) with comments and likes, and public links with password, expiry and download control.
 - **Duo**: pair two accounts (for example you and your partner) so both phones' photos show up in one timeline, with files you both have stored only once.
@@ -434,7 +434,7 @@ rm -rf ~/photox-new                            # optional, afterwards
 ```
 **B. The app folder is a git checkout:** `cd /opt/photox && sudo bash update.sh`
 
-**C. From an archive or address:** `sudo bash /opt/photox/update.sh ~/photox-0.7.2.tar.gz` (a folder, `.tar.gz`, `.zip`, a download URL or a git URL all work).
+**C. From an archive or address:** `sudo bash /opt/photox/update.sh ~/photox-0.8.0.tar.gz` (a folder, `.tar.gz`, `.zip`, a download URL or a git URL all work).
 
 `update.sh` shows the upgrade notes of every version you skip and asks once, then: copies `.env` aside (`.env.bak.<date>`, last 5), saves the current version to `/var/backups/photox-app/` (last 3), copies the new files, refreshes the database/proxy/tunnel images, rebuilds PhotoX, restarts it, waits until it runs and removes old images. Migrations run automatically at start-up. **After every update PhotoX is locked: open it and unlock it with the passphrase.**
 
@@ -745,7 +745,20 @@ What is kept: the numbers (encrypted at rest with the vault, like everything els
 
 **Sharing**: **Allow public links** (off stops every existing link until turned back on) and **Maximum link lifetime (days)** (empty = links may never expire).
 
-**Duplicate detection**: **Fingerprint photos that are missing one** for photos uploaded before the duplicate finder existed.
+**Smart search (find photos by what is in them)**: off until an admin switches it on, and nothing leaves the server either way. With it on, Explore finds photos by their content: `beach`, `food`, `screenshots`, `dog`, `sunset`, `birthday cake`, `snow in the mountains`. Plain words still match file names, captions and places as before; content matches are added after them, best match first.
+
+| Setting | What it does |
+|---|---|
+| Find photos by what is in them | Off by default. Switching it on downloads the model (about 420 MB, once) and then indexes the library in the background at the lowest priority. On a Ryzen 5 CPU that is roughly 10 photos a second, so about half an hour per 20,000 photos. New uploads are indexed as they arrive |
+| Use the NVIDIA GPU | Only helps if the server image was built with CUDA support for ONNX Runtime, which the standard image is not (it would add about 2 GB of CUDA libraries). Without it PhotoX quietly stays on the CPU and the status line says why. The CPU is fast enough for a family library |
+| Index missing photos | Re-runs the sweep over anything not indexed yet |
+| Delete all Smart search data | Removes every stored vector, for everybody (optionally the model files too). Irreversible, but a rescan rebuilds it |
+
+How it works: [CLIP ViT-B/32](https://github.com/openai/CLIP) (OpenAI, MIT; the [Xenova ONNX export](https://huggingface.co/Xenova/clip-vit-base-patch32), pinned and checked against its SHA-256) turns each stored preview into a list of 512 numbers, and a search phrase into the same kind of list; photos whose numbers are close to the phrase are the matches. It runs in this server through ONNX Runtime. It understands scenes and objects, not text: it finds a screenshot but cannot read it, so searching for words inside receipts or documents is weak. English works best. On a server with no outbound access, copy the four files into `data/models/clip/` by hand.
+
+What is kept: the numbers only, encrypted at rest with the vault. Photos in the **Locked folder are never indexed** (locking a photo deletes its vector), and nobody finds another account's photos by content, apart from a Duo partner's shared timeline.
+
+**Duplicate detection**: **Fingerprint photos that are missing one** for photos uploaded before the duplicate finder existed. With Smart search on, the Duplicates page also uses its vectors, so it finds cropped, filtered or brightened copies and burst shots that the fingerprint alone misses.
 
 **Allow Duo (partner sharing)**: on by default. Off hides the Duo page and stops partner photos from showing in anyone's timeline. Existing pairs are kept, so turning it back on restores them; nothing is deleted either way.
 
@@ -774,7 +787,7 @@ Who did what and when: sign-ins, failed logins, two-step verification changes, i
   - Drop **every part** at once: a photo in one part often has its `.json` metadata in another. Parts upload in pieces and continue where they stopped if the connection drops, and the import itself carries on server-side if you close the tab. The progress screen shows the phase, the file in hand, live counters, speed and an estimate, and finishes with a summary plus a CSV of anything that could not be imported.
   - Dates, places, captions, favourites, archived items and album membership come across; `-edited` copies, items in Trash/Recently Deleted and exact duplicates are skipped. Google's face names are deliberately not imported.
   - Archives already on the server can be imported without uploading them: mount a folder into the container (see the commented `import` volume in `docker-compose.yml`), put the parts in `<folder>/<your user id>/`, and switch **Import from a folder on the server** on in Admin > General. It is read-only; PhotoX never deletes from it.
-- **Search**: by place, camera, file name or year, with filters for dates, photos or videos, and favorites. The Explore page groups by place, camera and year.
+- **Search**: by place, camera, file name or year, with filters for dates, photos or videos, and favorites. With Smart search on (an admin switch), also by what is in the photo: `beach`, `food`, `screenshots`, `dog at the park`. The Explore page groups by place, camera and year.
 - **Map**: every photo with GPS. Click a group to zoom in; at street level it opens all the photos there. **View** opens everything in the visible area.
 - **Memories**: "on this day" photos from earlier years on the home page. The Explore page also shows **Rediscover** (a few random days from more than two months ago with at least 3 photos, a new pick each day) and **Trips** (runs of days at least 100 km from home with 6 or more photos; "home" is where you take photos on the most days).
 - **People** (menu > **People**, or the row at the top of Explore): photos grouped by who is in them, if an admin has switched face grouping on (Admin > Maps, people & sharing). Tap a face to see everything they are in, **Add a name** to name them (naming makes them searchable), and the menu to **Merge** two groups of the same person, **Hide** someone you would rather not see, or **Change the cover**. In a photo's info panel, **People in this photo** shows a chip per face: tap a name to open that person, **Who is this?** to name an unknown face, and the small remove icon to say "not them" - corrections stick, nothing puts that face back later. Locked folder photos are never looked at.
@@ -787,7 +800,7 @@ Who did what and when: sign-ins, failed logins, two-step verification changes, i
 - **Locked folder** (menu > **Locked folder**): set a 4 to 12 digit PIN (setting it needs your account password; changing it needs the current PIN or the password, so a forgotten PIN can be replaced). Select photos and choose **Move to Locked folder** (lock icon). Locked photos are hidden from the timeline, search, map, memories, albums, links and your Duo partner. The folder opens for 10 minutes at a time on that device, and **Lock now** closes it at once. API keys can never open it.
 - **Edit a photo**: open it and press **Edit** (or the E key). Crop (free or a fixed shape), rotate, mirror, brightness, contrast, saturation and filters (Vivid, Warm, Cool, Fade, Mono, Sepia). The original file is never changed: **Download original** always gives the untouched file, **Download edited** the edited one, and **Revert to original** removes the edit.
 - **Comments and likes**: in an album shared with family, **Comments** opens the album's conversation; when you open a photo from that album, the viewer's comment button talks about that one photo. The album owner can delete any comment, others their own.
-- **Duplicates**: near-identical shots, resized copies and re-saved JPEGs, with the best copy (largest resolution, then file size) pre-selected to keep.
+- **Duplicates**: near-identical shots, resized copies and re-saved JPEGs (with Smart search on, also cropped or edited copies and bursts), with the best copy (largest resolution, then file size) pre-selected to keep.
 - **Sharing with family**: open an album, **Share**, pick people and give them **Can view** or **Can add photos**. It appears under their Albums as "Shared with me".
 - **Public links**: select photos or open an album, **Share by link**. Options: password, expiry, allow downloads, show location and camera details. Manage and revoke links on the **Sharing** page. Anyone with a link can see those photos, so use an expiry and password for anything private.
 - **Settings** (every user): profile, password, two-step verification with recovery codes, link Google, active sessions (sign out other devices), API keys (for scripts and the future app), light/dark theme.
@@ -827,4 +840,5 @@ The OpenAPI spec in `openapi/openapi.json` is the contract for the Flutter app: 
 - **v0.6 (done):** one-command installer, sealed nightly system backup and rebuild after the system drive dies.
 - **Phase 5:** Flutter app with automatic camera-roll backup on Android/iOS and folder sync on Windows. Duo works from the app too, since both phones back up into their own accounts.
 - **v0.7:** People (face grouping, opt-in and fully local), memories, photo editor v2, passkeys and app lock.
-- **Later, maybe:** search by what's in the photo (CLIP), and "people highlights" memories. Deliberately left out for now.
+- **v0.8:** Smart search (find photos by what is in them, opt-in and fully local) and smarter duplicates.
+- **Later, maybe:** reading text inside photos (OCR, for receipts and documents), and "people highlights" memories.

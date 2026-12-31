@@ -18,6 +18,9 @@ import { backfillPlaces, downloadDataset } from '../media/geocode'
 import { backfillFaces, clusterUnassigned, detectFacesForAsset, facesReady, pruneEmptyPeople, removeFacesOfAssets } from '../media/faces'
 import { downloadModels } from '../media/faces/models'
 import { usingTestEngine } from '../media/faces/engine'
+import { backfillSmart, embedAsset, smartReady } from '../media/smart'
+import { downloadSmartModels } from '../media/smart/models'
+import { usingTestSmartEngine } from '../media/smart/engine'
 import { dropStagedArchives, runImport } from '../lib/importer'
 import { cleanupImports } from '../routes/imports'
 import { cleanupOldJobs, enqueue, hasActiveJob, onJobFailed, registerJob } from './queue'
@@ -85,6 +88,8 @@ export function registerHandlers() {
     // Videos are not converted here: that happens while someone watches, only when needed (media/stream.ts).
     // People (opt-in): looking for faces comes last and lowest, after the photo is already usable.
     if (await facesReady()) await enqueue('faces.detect', { assetId }, { priority: -5, maxAttempts: 2 })
+    // Smart search (opt-in): same idea, its own lane.
+    if (await smartReady()) await enqueue('smart.embed', { assetId }, { priority: -5, maxAttempts: 2 })
   })
   onJobFailed('asset.process', async ({ assetId }) => markFailed(assetId))
   registerJob('asset.hash', async ({ assetId }) => hashAsset(assetId))
@@ -115,6 +120,13 @@ export function registerHandlers() {
     await pruneEmptyPeople()
   })
   registerJob('faces.backfill', async (_p, { progress }) => { await backfillFaces(progress) })
+
+  registerJob('smart.model.download', async (_p, { progress }) => {
+    if (!usingTestSmartEngine()) await downloadSmartModels(progress)
+    if (!(await hasActiveJob('smart.backfill'))) await enqueue('smart.backfill', {}, { priority: -6 })
+  })
+  registerJob('smart.embed', async ({ assetId }) => { await embedAsset(assetId) })
+  registerJob('smart.backfill', async (_p, { progress }) => { await backfillSmart(progress) })
 
   registerJob('trash.purge', async () => {
     const { library } = await getSettings()

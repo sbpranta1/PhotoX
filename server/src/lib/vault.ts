@@ -24,7 +24,7 @@ export const VAULT_COPY_NAME = '.photox-vault.json'
 export const MIN_PASSPHRASE = 12
 /** ~200 ms and 128 MiB per attempt on a desktop CPU: slows down guessing a lot. */
 export const SCRYPT = { N: 2 ** 17, r: 8, p: 1 }
-const SUBKEYS = ['files', 'integrity', 'secrets', 'tokens', 'tickets', 'disk', 'system', 'faces'] as const
+const SUBKEYS = ['files', 'integrity', 'secrets', 'tokens', 'tickets', 'disk', 'system', 'faces', 'smart'] as const
 export type Subkey = (typeof SUBKEYS)[number]
 
 export class VaultSealedError extends Error {

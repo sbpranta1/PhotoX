@@ -9,6 +9,9 @@ import { deleteAllFaceData, faceProgress, facesReady } from '../../media/faces'
 import { usingTestEngine } from '../../media/faces/engine'
 import { modelDir, modelReport, modelStatus } from '../../media/faces/models'
 import { body, errors, json, OkSchema, secured } from '../schemas'
+import { deleteAllSmartData, smartProgress, smartReady, smartVectorCount } from '../../media/smart'
+import { engineStatus, usingTestSmartEngine } from '../../media/smart/engine'
+import { smartModelDir, smartModelReport, smartModelStatus } from '../../media/smart/models'
 import { SettingsSchema } from './system'
 
 export const adminMediaRoutes = router()
@@ -133,5 +136,60 @@ adminMediaRoutes.openapi(createRoute({
 }), async (c) => {
   await deleteAllFaceData({ models: !c.req.valid('json').keepModels })
   await audit(c, 'admin.faces.delete_all')
+  return c.json({ ok: true as const }, 200)
+})
+
+// ---------- smart search ----------
+
+const SmartStatus = z.object({
+  enabled: z.boolean(), gpu: z.boolean(),
+  ready: z.boolean().openapi({ description: 'On, with every model file in place' }),
+  engine: z.enum(['onnx', 'test']),
+  provider: z.enum(['cpu', 'cuda', 'test']).nullable().openapi({ description: 'Where the model runs right now; null until it is first used' }),
+  gpuError: z.string().nullable().openapi({ description: 'Why the NVIDIA GPU could not be used (the CPU is used instead)' }),
+  downloading: z.boolean(), indexing: z.boolean(), error: z.string().nullable(), lastDownloadAt: z.string().nullable(),
+  models: z.array(FaceModel), modelDir: z.string(),
+  indexed: z.number(), total: z.number(), vectors: z.number(),
+}).openapi('SmartStatus')
+
+adminMediaRoutes.openapi(createRoute({
+  method: 'get', path: '/admin/smart', tags, security: secured,
+  summary: 'Smart search status: model files, where it runs and how much of the library is indexed',
+  responses: { 200: json(SmartStatus), ...errors },
+}), async (c) => {
+  const { smart } = await getSettings()
+  const [models, ready, p, vectors, downloadJob, indexing] = await Promise.all([
+    smartModelReport(), smartReady(), smartProgress(), smartVectorCount(), hasActiveJob('smart.model.download'), hasActiveJob('smart.backfill'),
+  ])
+  return c.json({
+    enabled: smart.enabled, gpu: smart.gpu, ready, engine: usingTestSmartEngine() ? ('test' as const) : ('onnx' as const),
+    provider: engineStatus.provider, gpuError: engineStatus.gpuError,
+    downloading: smartModelStatus.downloading || downloadJob, indexing,
+    error: smartModelStatus.error, lastDownloadAt: smartModelStatus.lastDownloadAt,
+    models, modelDir: smartModelDir(),
+    indexed: p.done, total: p.total, vectors,
+  }, 200)
+})
+
+adminMediaRoutes.openapi(createRoute({
+  method: 'post', path: '/admin/smart/rescan', tags, security: secured,
+  summary: 'Index whatever is not indexed yet (also happens by itself when Smart search is switched on)',
+  responses: { 200: json(LivePhotoBackfill), ...errors },
+}), async (c) => {
+  const busy = await hasActiveJob('smart.backfill')
+  if (!busy) await enqueue('smart.backfill', {}, { priority: -5, maxAttempts: 2 })
+  await audit(c, 'admin.smart.rescan')
+  return c.json({ queued: !busy }, 200)
+})
+
+adminMediaRoutes.openapi(createRoute({
+  method: 'post', path: '/admin/smart/delete-all', tags, security: secured,
+  summary: 'Delete every Smart search vector, for everybody',
+  description: 'Search by content stops working until the library is indexed again. Pass keepModels to leave the downloaded model files in place.',
+  request: { body: body(z.object({ keepModels: z.boolean().default(false) }).openapi('SmartDeleteAll')) },
+  responses: { 200: json(OkSchema), ...errors },
+}), async (c) => {
+  await deleteAllSmartData({ models: !c.req.valid('json').keepModels })
+  await audit(c, 'admin.smart.delete_all')
   return c.json({ ok: true as const }, 200)
 })

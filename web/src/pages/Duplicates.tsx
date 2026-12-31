@@ -12,7 +12,7 @@ import { Badge, Button, Empty, PageSpinner, confirm, cx } from '../components/ui
 type Group = S['DuplicateGroup']
 const LEVELS = [
   { v: 2, label: 'Exact copies only' },
-  { v: 5, label: 'Near-identical (recommended)' },
+  { v: 5, label: 'Near-identical and edited copies (recommended)' },
   { v: 9, label: 'Similar shots (bursts)' },
 ]
 
@@ -68,6 +68,13 @@ export function DuplicatesPage() {
       {q.data && q.data.unhashed > 0 && (
         <p className="mx-4 mb-3 flex items-center gap-2 rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:bg-amber-950/40 dark:text-amber-200 sm:mx-6">
           <Loader2 className="size-4 animate-spin" />{q.data.unhashed.toLocaleString()} photo{q.data.unhashed === 1 ? ' is' : 's are'} still being fingerprinted; more groups may appear.
+        </p>
+      )}
+      {q.data && (
+        <p className="mx-4 mb-3 text-xs text-zinc-500 sm:mx-6">
+          {q.data.smart
+            ? 'Smart search is on, so crops, filtered or brightened copies and burst shots are found too.'
+            : 'Tip: turning on Smart search (Admin › Maps, people & sharing) also finds cropped or edited copies and burst shots.'}
         </p>
       )}
       {q.isPending ? <PageSpinner /> : q.isError ? <p className="px-6 text-sm text-red-600">{q.error.message}</p> : groups.length === 0 ? (

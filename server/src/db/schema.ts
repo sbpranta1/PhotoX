@@ -431,3 +431,20 @@ export const importSessions = pgTable('import_sessions', {
   updatedAt: updatedAt(),
 }, (t) => [index('import_sessions_user_idx').on(t.userId, t.createdAt)])
 export type ImportSession = typeof importSessions.$inferSelect
+
+/**
+ * Smart search: one CLIP vector per photo or video (from its preview), so a search for "beach" or
+ * "screenshot" can find pictures by what is in them, and look-alike photos can be grouped. The vector
+ * (512 numbers quantised to bytes) is encrypted at rest with the vault "smart" key, like face descriptors.
+ * Rows go with their asset; anything moved to the Locked folder has its row removed.
+ */
+export const assetEmbeddings = pgTable('asset_embeddings', {
+  assetId: uuid('asset_id').primaryKey().references(() => assets.id, { onDelete: 'cascade' }),
+  /** Denormalised from the asset, so a search scores only the libraries the person can see. */
+  ownerId: uuid('owner_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  /** Which model made it (media/smart/models.ts MODEL_ID): a model change re-indexes instead of mixing spaces. */
+  model: text('model').notNull(),
+  vector: text('vector').notNull(),
+  createdAt: createdAt(),
+}, (t) => [index('asset_embeddings_owner_idx').on(t.ownerId)])
+export type AssetEmbedding = typeof assetEmbeddings.$inferSelect

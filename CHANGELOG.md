@@ -6,6 +6,20 @@ When updating, read the **Upgrade notes** of every version you skip.
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-31
+Smart search: find photos by what is in them (`beach`, `food`, `screenshots`, `dog`), fully local and opt-in. The Duplicates page uses the same model to catch edited copies, crops and bursts that the fingerprint missed.
+
+### Added
+- **Smart search** (Admin > Maps, people & sharing > Smart search, off by default). Uses OpenAI's CLIP ViT-B/32 (MIT) through ONNX Runtime on this server; the model (about 420 MB) is downloaded once from a pinned commit and checked against its SHA-256. The library is indexed in the background at the lowest priority (roughly 10 photos a second on a Ryzen 5 CPU) and new uploads as they arrive. Explore keeps its word matches first and adds content matches after them, best first; the result count says when content matches are included. A single word with a digit (`IMG_1234`, `2019`) skips the model. Vectors are encrypted at rest with a new vault subkey, Locked folder photos are never indexed (locking deletes the vector), and content search only covers your own photos and a Duo partner's. Admin status shows progress, the model files, and whether it runs on the CPU or the GPU; **Index missing photos** and **Delete all Smart search data** are next to it.
+- Optional **Use the NVIDIA GPU** switch for Smart search. It only takes effect on an image built with CUDA support for ONNX Runtime (the standard image is CPU-only); otherwise it falls back to the CPU and says why.
+
+### Changed
+- **Smarter duplicates.** With Smart search on, the Duplicates page merges the fingerprint groups with look-alikes found by the model: cropped, brightened or filtered copies (which the fingerprint scores as different) at every level, and burst shots taken minutes apart at the "Similar shots" level. The page says when this is in use.
+- `GET /api/search` and `GET /api/duplicates` return a new `smart` flag.
+
+### Upgrade notes
+- One database migration (`0008_smart_search`, a new `asset_embeddings` table) runs on start. Nothing changes until an admin switches Smart search on.
+
 ## [0.7.2] - 2026-12-31
 Fixes the video quality menu overlapping the top toolbar, Live Photos (and most iPhone videos) being forced onto the slower converted stream even though the browser could play the original fine, and tidies up when "optimal" conversion is actually needed.
 

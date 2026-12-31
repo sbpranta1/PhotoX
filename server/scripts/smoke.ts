@@ -1,5 +1,6 @@
 // End-to-end smoke test against a running server. Usage: BASE=http://127.0.0.1:8787 bun scripts/smoke.ts
-// Start that server with PHOTOX_FACE_ENGINE=fake, or the People (face grouping) checks are skipped
+// Start that server with PHOTOX_FACE_ENGINE=fake and PHOTOX_SMART_ENGINE=fake, or the People (face grouping)
+// and Smart search checks are skipped
 // (they would otherwise need a 39 MB model download).
 // Uses a fresh (empty) database: it performs first-run setup.
 import sharp from 'sharp'
@@ -1138,6 +1139,94 @@ if (faceStatusOff.data.engine !== 'test') {
   check('and the list goes quiet', (await call('GET', '/people', { token: T })).data.enabled === false)
 }
 
+
+console.log('Smart search')
+// With PHOTOX_SMART_ENGINE=fake a picture's vector is its colour, and "red", "green" and "blue" are
+// searches for those colours, so no 420 MB model is needed here.
+const smartAsUser = await call('GET', '/admin/smart', { token: U })
+check('only an admin can see the Smart search status', smartAsUser.status === 403, smartAsUser.status)
+const smartOff = (await call('GET', '/admin/smart', { token: T })).data
+check('it starts off and not ready', smartOff.enabled === false && smartOff.ready === false && smartOff.gpu === false, smartOff)
+check('with the four model files listed, licence and all', smartOff.models?.length === 4 && smartOff.models.every((m: any) => m.licence === 'MIT' && m.source), smartOff.models)
+const searchOff = await call('GET', '/search?q=red', { token: T })
+check('while it is off a search only matches words', searchOff.status === 200 && searchOff.data.smart === false, searchOff.data)
+
+if (smartOff.engine !== 'test') {
+  console.log(`  SKIP Smart search: the server is running the ${smartOff.engine} engine. Start it with PHOTOX_SMART_ENGINE=fake to run these checks.`)
+} else {
+  const smartOn = await call('PATCH', '/admin/settings', { token: T, json: { smart: { enabled: true } } })
+  check('an admin can switch Smart search on', smartOn.status === 200 && smartOn.data.smart?.enabled === true && smartOn.data.smart?.gpu === false, smartOn.data)
+  const waitIndexed = async () => {
+    let st: any
+    for (let i = 0; i < 200; i++) {
+      st = (await call('GET', '/admin/smart', { token: T })).data
+      if (st.ready && !st.downloading && !st.indexing && st.indexed >= st.total) break
+      await Bun.sleep(250)
+    }
+    return st
+  }
+  const st = await waitIndexed()
+  check('the library is indexed by itself', st.ready === true && st.indexed === st.total && st.vectors >= st.indexed, st)
+
+  const solid = (w: number, h: number, rgb: { r: number; g: number; b: number }) =>
+    sharp({ create: { width: w, height: h, channels: 3, background: rgb } }).jpeg({ quality: 90 }).toBuffer()
+  async function put(token: string, name: string, bytes: Buffer) {
+    const r = await call('POST', '/assets', { token, body: bytes, headers: { 'content-type': 'image/jpeg', 'x-filename': name } })
+    await waitReady(r.data.id, token)
+    return r.data.id as string
+  }
+  const scarlet: string[] = []
+  for (const [i, size] of [[611, 411], [613, 413]].entries()) scarlet.push(await put(T, `smart-a${i}.jpg`, await solid(size[0]!, size[1]!, { r: 210, g: 25, b: 30 })))
+  const navy = await put(T, 'smart-b.jpg', await solid(617, 417, { r: 20, g: 30, b: 210 }))
+  const indexed = async (ids: string[], q: string, token = T) => {
+    let r: any
+    for (let i = 0; i < 120; i++) {
+      r = (await call('GET', `/search?q=${encodeURIComponent(q)}&limit=1000`, { token })).data
+      if (ids.every((id) => r.items.some((x: any) => x.id === id))) break
+      await Bun.sleep(250)
+    }
+    return r
+  }
+  const reds = await indexed(scarlet, 'red')
+  check('new photos are indexed as they arrive, and "red" finds them by what is in them', reds.smart === true && scarlet.every((id) => reds.items.some((x: any) => x.id === id)), reds)
+  check('but not the blue one', !reds.items.some((x: any) => x.id === navy), reds.items.map((x: any) => x.id))
+  const blues = await indexed([navy], 'blue')
+  check('"blue" finds the blue one, and none of the red ones', blues.items.some((x: any) => x.id === navy) && !blues.items.some((x: any) => scarlet.includes(x.id)), blues.items.map((x: any) => x.id))
+  const byName = (await call('GET', '/search?q=smart-b', { token: T })).data
+  check('a file name is still found by its words', byName.items.length === 1 && byName.items[0].id === navy, byName)
+  const filtered = (await call('GET', '/search?q=red&type=video', { token: T })).data
+  check('and the other filters still apply', filtered.items.length === 0, filtered)
+  const notMine = (await call('GET', '/search?q=red&limit=1000', { token: U })).data
+  check("nobody finds another person's photos by their content", !notMine.items.some((x: any) => scarlet.includes(x.id)), notMine.items.length)
+
+  const dups = (await call('GET', '/duplicates?threshold=5', { token: T })).data
+  check('the Duplicates page uses the vectors too', dups.smart === true && dups.groups.some((g: any) => scarlet.every((id) => g.assets.some((a: any) => a.id === id))), dups)
+
+  const lockPin = await call('POST', '/assets/bulk', { token: T, json: { ids: [scarlet[0]], action: 'lock' } })
+  if (lockPin.status === 200) {
+    const afterLock = (await call('GET', '/search?q=red&limit=1000', { token: T })).data
+    check('a photo moved to the Locked folder is not found by its content', !afterLock.items.some((x: any) => x.id === scarlet[0]), afterLock.items.map((x: any) => x.id))
+  } else console.log(`  SKIP Locked folder check (lock returned ${lockPin.status})`)
+
+  const gpuOn = await call('PATCH', '/admin/settings', { token: T, json: { smart: { gpu: true } } })
+  check('the GPU switch can be flipped', gpuOn.status === 200 && gpuOn.data.smart?.gpu === true, gpuOn.data)
+  const stillFinds = (await call('GET', '/search?q=red&limit=1000', { token: T })).data
+  check('and search keeps working after the model is reloaded', stillFinds.smart === true && stillFinds.items.some((x: any) => x.id === scarlet[1]), stillFinds.items.length)
+  await call('PATCH', '/admin/settings', { token: T, json: { smart: { gpu: false } } })
+
+  const wipeSmart = await call('POST', '/admin/smart/delete-all', { token: T, json: { keepModels: true } })
+  check('an admin can delete every Smart search vector', wipeSmart.status === 200, wipeSmart.data)
+  const wipedSmart = (await call('GET', '/admin/smart', { token: T })).data
+  check('and the status agrees', wipedSmart.vectors === 0 && wipedSmart.indexed === 0, wipedSmart)
+  check('after which content search finds nothing', (await call('GET', '/search?q=red', { token: T })).data.smart === false)
+  const rescanSmart = await call('POST', '/admin/smart/rescan', { token: T })
+  check('a rescan indexes the library again', rescanSmart.status === 200 && (await waitIndexed()).vectors > 0, rescanSmart.data)
+
+  const smartBackOff = await call('PATCH', '/admin/settings', { token: T, json: { smart: { enabled: false } } })
+  check('Smart search can be switched off again', smartBackOff.status === 200 && smartBackOff.data.smart?.enabled === false, smartBackOff.data)
+  check('and search goes back to words only', (await call('GET', '/search?q=red', { token: T })).data.smart === false)
+  check('as does the Duplicates page', (await call('GET', '/duplicates', { token: T })).data.smart === false)
+}
 
 console.log(`\n${pass} passed, ${failed} failed`)
 process.exit(failed ? 1 : 0)

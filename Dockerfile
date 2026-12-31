@@ -17,7 +17,7 @@ WORKDIR /app/server
 COPY server/package.json server/bun.lock ./
 RUN bun install --frozen-lockfile --production
 # onnxruntime-node ships prebuilt binaries for every platform (~290 MB); the image only ever runs
-# the Linux ones, so drop the rest. Face grouping is opt-in and downloads its models at runtime.
+# the Linux ones, so drop the rest. Face grouping and Smart search are opt-in and download their models at runtime.
 RUN rm -rf node_modules/onnxruntime-node/bin/napi-v6/darwin node_modules/onnxruntime-node/bin/napi-v6/win32
 
 # ---- runtime ----

@@ -5939,7 +5939,7 @@ export interface paths {
         get: {
             parameters: {
                 query?: {
-                    /** @description Words to find in file name, caption, camera, lens, place or a person's name. A 4-digit number also matches the year. */
+                    /** @description Words to find in file name, caption, camera, lens, place or a person's name. A 4-digit number also matches the year. With Smart search on, also what is in the picture ("beach", "food", "screenshot"). */
                     q?: string;
                     dateFrom?: string;
                     /** @description Inclusive */
@@ -6558,7 +6558,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Groups of look-alike photos (resized copies, re-saves, burst shots) */
+        /** Groups of look-alike photos (resized copies, re-saves, edits, burst shots) */
         get: {
             parameters: {
                 query?: {
@@ -13712,6 +13712,229 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/smart": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Smart search status: model files, where it runs and how much of the library is indexed */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SmartStatus"];
+                    };
+                };
+                /** @description Bad request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Not signed in */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/smart/rescan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Index whatever is not indexed yet (also happens by itself when Smart search is switched on) */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["LivePhotoBackfill"];
+                    };
+                };
+                /** @description Bad request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Not signed in */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/smart/delete-all": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Delete every Smart search vector, for everybody
+         * @description Search by content stops working until the library is indexed again. Pass keepModels to leave the downloaded model files in place.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["SmartDeleteAll"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Ok"];
+                    };
+                };
+                /** @description Bad request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Not signed in */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -14429,6 +14652,8 @@ export interface components {
             items: components["schemas"]["TimelineAsset"][];
             total: number;
             nextCursor: number | null;
+            /** @description Photos were also matched by what is in them (Smart search) */
+            smart: boolean;
         };
         SearchSuggestions: {
             cameras: {
@@ -14545,6 +14770,8 @@ export interface components {
             groups: components["schemas"]["DuplicateGroup"][];
             hashed: number;
             unhashed: number;
+            /** @description Smart search vectors were used too (edited copies, burst shots) */
+            smart: boolean;
         };
         DuplicateGroup: {
             key: string;
@@ -15000,6 +15227,11 @@ export interface components {
             faces: {
                 enabled: boolean;
             };
+            smart: {
+                enabled: boolean;
+                /** @description Try the NVIDIA GPU first (needs a CUDA build); falls back to the CPU */
+                gpu: boolean;
+            };
             sharing: {
                 publicLinksEnabled: boolean;
                 maxLinkDays: number | null;
@@ -15107,6 +15339,11 @@ export interface components {
             };
             faces?: {
                 enabled?: boolean;
+            };
+            smart?: {
+                enabled?: boolean;
+                /** @description Try the NVIDIA GPU first (needs a CUDA build); falls back to the CPU */
+                gpu?: boolean;
             };
             sharing?: {
                 publicLinksEnabled?: boolean;
@@ -15456,6 +15693,34 @@ export interface components {
             present: boolean;
         };
         FaceDeleteAll: {
+            /** @default false */
+            keepModels: boolean;
+        };
+        SmartStatus: {
+            enabled: boolean;
+            gpu: boolean;
+            /** @description On, with every model file in place */
+            ready: boolean;
+            /** @enum {string} */
+            engine: "onnx" | "test";
+            /**
+             * @description Where the model runs right now; null until it is first used
+             * @enum {string|null}
+             */
+            provider: "cpu" | "cuda" | "test" | null;
+            /** @description Why the NVIDIA GPU could not be used (the CPU is used instead) */
+            gpuError: string | null;
+            downloading: boolean;
+            indexing: boolean;
+            error: string | null;
+            lastDownloadAt: string | null;
+            models: components["schemas"]["FaceModel"][];
+            modelDir: string;
+            indexed: number;
+            total: number;
+            vectors: number;
+        };
+        SmartDeleteAll: {
             /** @default false */
             keepModels: boolean;
         };

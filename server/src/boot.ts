@@ -20,6 +20,8 @@ import { readMarker, writeMarker } from './lib/marker'
 import { writeSystemPublicKey } from './lib/sysbundle'
 import * as vault from './lib/vault'
 import { registerHandlers } from './jobs/handlers'
+import { invalidateSmartIndex } from './media/smart'
+import { releaseSmartEngine } from './media/smart/engine'
 import { enqueue, hasActiveJob, startWorkers, stopWorkers } from './jobs/queue'
 import { startScheduler } from './jobs/scheduler'
 import { stopAllStreams } from './media/stream'
@@ -132,6 +134,9 @@ export async function onVaultUnlocked({ firstTime }: vault.UnlockInfo) {
 
 export async function onVaultLocked() {
   stopWorkers()
+  // Decrypted search vectors and loaded models go with the key.
+  invalidateSmartIndex()
+  await releaseSmartEngine()
   await stopAllStreams()
   revokeAll()
   clearSettingsCache()

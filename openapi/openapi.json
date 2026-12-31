@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "PhotoX API",
-    "version": "0.7.2",
+    "version": "0.8.0",
     "description": "Self-hosted photo library. Every feature of the web app is available here."
   },
   "servers": [
@@ -2369,12 +2369,17 @@
               "number",
               "null"
             ]
+          },
+          "smart": {
+            "type": "boolean",
+            "description": "Photos were also matched by what is in them (Smart search)"
           }
         },
         "required": [
           "items",
           "total",
-          "nextCursor"
+          "nextCursor",
+          "smart"
         ]
       },
       "SearchSuggestions": {
@@ -2831,12 +2836,17 @@
           },
           "unhashed": {
             "type": "number"
+          },
+          "smart": {
+            "type": "boolean",
+            "description": "Smart search vectors were used too (edited copies, burst shots)"
           }
         },
         "required": [
           "groups",
           "hashed",
-          "unhashed"
+          "unhashed",
+          "smart"
         ]
       },
       "DuplicateGroup": {
@@ -4662,6 +4672,22 @@
               "enabled"
             ]
           },
+          "smart": {
+            "type": "object",
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              },
+              "gpu": {
+                "type": "boolean",
+                "description": "Try the NVIDIA GPU first (needs a CUDA build); falls back to the CPU"
+              }
+            },
+            "required": [
+              "enabled",
+              "gpu"
+            ]
+          },
           "sharing": {
             "type": "object",
             "properties": {
@@ -4769,6 +4795,7 @@
           "map",
           "geocoding",
           "faces",
+          "smart",
           "sharing",
           "security",
           "import",
@@ -5097,6 +5124,18 @@
             "properties": {
               "enabled": {
                 "type": "boolean"
+              }
+            }
+          },
+          "smart": {
+            "type": "object",
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              },
+              "gpu": {
+                "type": "boolean",
+                "description": "Try the NVIDIA GPU first (needs a CUDA build); falls back to the CPU"
               }
             }
           },
@@ -6574,6 +6613,110 @@
         ]
       },
       "FaceDeleteAll": {
+        "type": "object",
+        "properties": {
+          "keepModels": {
+            "type": "boolean",
+            "default": false
+          }
+        }
+      },
+      "SmartStatus": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "gpu": {
+            "type": "boolean"
+          },
+          "ready": {
+            "type": "boolean",
+            "description": "On, with every model file in place"
+          },
+          "engine": {
+            "type": "string",
+            "enum": [
+              "onnx",
+              "test"
+            ]
+          },
+          "provider": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "cpu",
+              "cuda",
+              "test",
+              null
+            ],
+            "description": "Where the model runs right now; null until it is first used"
+          },
+          "gpuError": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the NVIDIA GPU could not be used (the CPU is used instead)"
+          },
+          "downloading": {
+            "type": "boolean"
+          },
+          "indexing": {
+            "type": "boolean"
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lastDownloadAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "models": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FaceModel"
+            }
+          },
+          "modelDir": {
+            "type": "string"
+          },
+          "indexed": {
+            "type": "number"
+          },
+          "total": {
+            "type": "number"
+          },
+          "vectors": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "enabled",
+          "gpu",
+          "ready",
+          "engine",
+          "provider",
+          "gpuError",
+          "downloading",
+          "indexing",
+          "error",
+          "lastDownloadAt",
+          "models",
+          "modelDir",
+          "indexed",
+          "total",
+          "vectors"
+        ]
+      },
+      "SmartDeleteAll": {
         "type": "object",
         "properties": {
           "keepModels": {
@@ -13411,10 +13554,10 @@
             "schema": {
               "type": "string",
               "maxLength": 200,
-              "description": "Words to find in file name, caption, camera, lens, place or a person's name. A 4-digit number also matches the year."
+              "description": "Words to find in file name, caption, camera, lens, place or a person's name. A 4-digit number also matches the year. With Smart search on, also what is in the picture (\"beach\", \"food\", \"screenshot\")."
             },
             "required": false,
-            "description": "Words to find in file name, caption, camera, lens, place or a person's name. A 4-digit number also matches the year.",
+            "description": "Words to find in file name, caption, camera, lens, place or a person's name. A 4-digit number also matches the year. With Smart search on, also what is in the picture (\"beach\", \"food\", \"screenshot\").",
             "name": "q",
             "in": "query"
           },
@@ -14289,7 +14432,7 @@
             "apiKey": []
           }
         ],
-        "summary": "Groups of look-alike photos (resized copies, re-saves, burst shots)",
+        "summary": "Groups of look-alike photos (resized copies, re-saves, edits, burst shots)",
         "parameters": [
           {
             "schema": {
@@ -22167,6 +22310,230 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/FaceDeleteAll"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/smart": {
+      "get": {
+        "tags": [
+          "Admin: Media"
+        ],
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "summary": "Smart search status: model files, where it runs and how much of the library is indexed",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SmartStatus"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/smart/rescan": {
+      "post": {
+        "tags": [
+          "Admin: Media"
+        ],
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "summary": "Index whatever is not indexed yet (also happens by itself when Smart search is switched on)",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LivePhotoBackfill"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/smart/delete-all": {
+      "post": {
+        "tags": [
+          "Admin: Media"
+        ],
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "summary": "Delete every Smart search vector, for everybody",
+        "description": "Search by content stops working until the library is indexed again. Pass keepModels to leave the downloaded model files in place.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SmartDeleteAll"
               }
             }
           }

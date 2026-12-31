@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { CircleCheck, Download, ExternalLink, Fingerprint, Map as MapIcon, MapPin, RefreshCw, Trash2, TriangleAlert, Users } from 'lucide-react'
+import { CircleCheck, Download, ExternalLink, Fingerprint, Map as MapIcon, MapPin, RefreshCw, Sparkles, Trash2, TriangleAlert, Users } from 'lucide-react'
 import { api, ok, type Settings } from '../../api/client'
 import { errMsg, useToast } from '../../lib/toast'
 import { Badge, Button, confirm, cx, Field, Input, PageSpinner, Progress, Section, Spinner, Switch } from '../../components/ui'
 import { googleKeyHelp, isDark, KeyChangedError, loadGoogleMaps, onGoogleAuthFailure } from '../../lib/googleMaps'
 import { useSettings } from './common'
 
-type M = Pick<Settings, 'map' | 'geocoding' | 'sharing' | 'faces'>
+type M = Pick<Settings, 'map' | 'geocoding' | 'sharing' | 'faces' | 'smart'>
 const DATASETS: { v: Settings['geocoding']['dataset']; label: string }[] = [
   { v: 'cities500', label: 'Towns over 500 people (most detail, ~12 MB download)' },
   { v: 'cities1000', label: 'Towns over 1,000 people (recommended, ~10 MB)' },
@@ -43,11 +43,11 @@ export function AdminPlaces() {
     refetchInterval: (q) => (q.state.data?.downloading || pollUntil > Date.now() ? 2000 : false),
   })
 
-  const reset = () => { if (settings) setM({ map: { ...settings.map }, geocoding: { ...settings.geocoding }, sharing: { ...settings.sharing }, faces: { ...settings.faces } }) }
+  const reset = () => { if (settings) setM({ map: { ...settings.map }, geocoding: { ...settings.geocoding }, sharing: { ...settings.sharing }, faces: { ...settings.faces }, smart: { ...settings.smart } }) }
   useEffect(reset, [settings])
   if (!settings || !m) return <PageSpinner />
 
-  const dirty = JSON.stringify(m) !== JSON.stringify({ map: settings.map, geocoding: settings.geocoding, sharing: settings.sharing, faces: settings.faces })
+  const dirty = JSON.stringify(m) !== JSON.stringify({ map: settings.map, geocoding: settings.geocoding, sharing: settings.sharing, faces: settings.faces, smart: settings.smart })
   const setMap = (v: Partial<MapSettings>) => setM({ ...m, map: { ...m.map, ...v } })
   const setGoogle = (v: Partial<MapSettings['google']>) => setM({ ...m, map: { ...m.map, google: { ...m.map.google, ...v } } })
   const osm = m.map.provider === 'osm'
@@ -150,7 +150,9 @@ export function AdminPlaces() {
 
       <FaceGrouping enabled={m.faces.enabled} onChange={(v) => setM({ ...m, faces: { enabled: v } })} dirty={dirty} saved={settings.faces.enabled} />
 
-      <Section title="Duplicate detection" description="Each photo gets a visual fingerprint so the Duplicates page can find near-identical shots, resized copies and re-saved JPEGs.">
+      <SmartSearch value={m.smart} onChange={(v) => setM({ ...m, smart: { ...m.smart, ...v } })} dirty={dirty} saved={settings.smart.enabled} />
+
+      <Section title="Duplicate detection" description="Each photo gets a visual fingerprint so the Duplicates page can find near-identical shots, resized copies and re-saved JPEGs. With Smart search on, edited copies, crops and burst shots are found as well.">
         <Button variant="ghost" onClick={() => act('hashes', () => ok(api.POST('/api/admin/jobs/reprocess', { body: { scope: 'hashes' } })).then((r) => r.affected), n)} loading={busy === 'hashes'}><Fingerprint className="size-4" />Fingerprint photos that are missing one</Button>
       </Section>
 
@@ -276,6 +278,81 @@ function FaceGrouping({ enabled, onChange, dirty, saved }: { enabled: boolean; o
             <Users className="size-4" />Look for faces again
           </Button>
           <Button variant="ghost" onClick={wipe} loading={busy === 'wipe'}><Trash2 className="size-4" />Delete all face data</Button>
+        </div>
+      </div>
+    </Section>
+  )
+}
+
+/**
+ * Smart search: off until an admin asks for it, because it means a 420 MB model download and an hour or
+ * two of background work on a big library. Same rules as People: checksum-verified model, nothing leaves
+ * the server, the Locked folder is never looked at.
+ */
+function SmartSearch({ value, onChange, dirty, saved }: { value: Settings['smart']; onChange: (v: Partial<Settings['smart']>) => void; dirty: boolean; saved: boolean }) {
+  const toast = useToast()
+  const qc = useQueryClient()
+  const [busy, setBusy] = useState<string | null>(null)
+  const f = useQuery({
+    queryKey: ['admin', 'smart'], queryFn: () => ok(api.GET('/api/admin/smart')),
+    refetchInterval: (q) => (q.state.data?.downloading || q.state.data?.indexing || (q.state.data?.enabled && q.state.data.indexed < q.state.data.total) ? 3000 : false),
+  }).data
+  const act = async (key: string, fn: () => Promise<unknown>, msg: string) => {
+    setBusy(key)
+    try { await fn(); toast(msg); qc.invalidateQueries({ queryKey: ['admin', 'smart'] }) }
+    catch (e) { toast(errMsg(e), 'error') }
+    setBusy(null)
+  }
+  const wipe = () => act('wipe', async () => {
+    if (!(await confirm({
+      title: 'Delete all Smart search data?',
+      body: 'The index of what is in every photo is deleted for everyone, along with the downloaded model. Photos are untouched. Searching by content stops working until the library is indexed again.',
+      confirm: 'Delete everything', danger: true,
+    }))) throw new Error('cancelled')
+    return ok(api.POST('/api/admin/smart/delete-all', { body: { keepModels: false } }))
+  }, 'Smart search data deleted').catch(() => {})
+  const pct = f && f.total ? Math.round((f.indexed / f.total) * 100) : 0
+  const mb = f ? Math.round(f.models.reduce((n, m) => n + m.bytes, 0) / 1e6) : 420
+  const where = f?.provider === 'cuda' ? 'NVIDIA GPU' : f?.provider === 'cpu' ? 'CPU' : f?.provider === 'test' ? 'test engine' : null
+  return (
+    <Section title="Smart search"
+      description="Find photos by what is in them: search for beach, food, dog, snow, screenshots or birthday cake without anyone having tagged anything. It also helps the Duplicates page spot edited copies and burst shots. Everything runs on this server; no photo is sent anywhere."
+      actions={f && <Badge tone={f.ready && f.indexed >= f.total ? 'green' : f.downloading || f.indexing ? 'blue' : f.error ? 'red' : value.enabled ? 'amber' : 'zinc'}>
+        {f.downloading ? 'Downloading model...' : f.error ? 'Download failed' : f.ready ? (f.indexed >= f.total ? `${f.indexed.toLocaleString()} photos indexed` : `Indexing ${pct}%`) : value.enabled ? 'Waiting for model' : 'Off'}
+      </Badge>}>
+      <div className="space-y-4">
+        <Switch checked={value.enabled} onChange={(v) => onChange({ enabled: v })} label="Search photos by what is in them"
+          description={`Off to begin with. Switching it on downloads the CLIP model (about ${mb} MB, once) and then indexes the library in the background on one low-priority worker. On a Ryzen 5 that is roughly 10 photos a second, so 20,000 photos take about half an hour. Anything in a Locked folder is never looked at.`} />
+        <Switch checked={value.gpu} onChange={(v) => onChange({ gpu: v })} disabled={!value.enabled} label="Use the NVIDIA GPU"
+          description="Faster indexing when the server image was built with CUDA (see the README). Without it this quietly falls back to the CPU, which is fine for a family library." />
+        {f && f.enabled && where && (
+          <p className="text-xs text-zinc-500">Running on the {where}.{f.gpu && f.provider === 'cpu' && f.gpuError && <span className="text-amber-600"> The GPU could not be used: {f.gpuError}</span>}</p>
+        )}
+        {f && value.enabled && f.total > 0 && (
+          <div className="space-y-1">
+            <Progress value={pct} />
+            <p className="text-xs text-zinc-500">{f.indexed.toLocaleString()} of {f.total.toLocaleString()} photos and videos indexed</p>
+          </div>
+        )}
+        {f?.error && <p className="text-sm text-red-600">{f.error}</p>}
+        {f && (
+          <ul className="space-y-1 text-xs text-zinc-500">
+            {f.models.map((m) => (
+              <li key={m.key} className="flex flex-wrap items-center gap-2">
+                {m.present ? <CircleCheck className="size-3.5 text-green-600" /> : <TriangleAlert className="size-3.5 text-amber-500" />}
+                <code className="font-mono">{m.file}</code>
+                <span>{(m.bytes / 1e6).toFixed(1)} MB · {m.licence}</span>
+                <a href={m.source} target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 text-brand-600 hover:underline dark:text-brand-400">source<ExternalLink className="size-3" /></a>
+              </li>
+            ))}
+            <li>Offline server? Put those files in <code className="font-mono">{f.modelDir}</code> by hand; the checksum is checked either way.</li>
+          </ul>
+        )}
+        <div className="flex flex-wrap gap-2">
+          <Button onClick={() => act('rescan', () => ok(api.POST('/api/admin/smart/rescan')), 'Indexing whatever is missing')} loading={busy === 'rescan'} disabled={dirty || !saved}>
+            <Sparkles className="size-4" />Index missing photos
+          </Button>
+          <Button variant="ghost" onClick={wipe} loading={busy === 'wipe'}><Trash2 className="size-4" />Delete all Smart search data</Button>
         </div>
       </div>
     </Section>

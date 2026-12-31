@@ -60,6 +60,7 @@ export function SearchPage() {
   })
   const items = useMemo(() => res.data?.pages.flatMap((p) => p.items) ?? [], [res.data])
   const total = res.data?.pages[0]?.total ?? 0
+  const smart = !!res.data?.pages[0]?.smart
 
   const [viewing, setViewing] = useState<number | null>(null)
   const [sel, setSel] = useState<Set<string>>(() => new Set())
@@ -72,9 +73,9 @@ export function SearchPage() {
   return (
     <div className="pb-16">
       {sel.size > 0 && <SelectionBar view="timeline" ids={[...sel]} items={items} onClear={() => setSel(new Set())} onDone={refresh} />}
-      <PageHeader title={f.q ? `"${f.q}"` : 'Explore'} sub={active && res.data ? `${total.toLocaleString()} result${total === 1 ? '' : 's'}` : 'Find photos by place, camera, year or file name.'} />
+      <PageHeader title={f.q ? `"${f.q}"` : 'Explore'} sub={active && res.data ? `${total.toLocaleString()} result${total === 1 ? '' : 's'}${smart ? ', including photos matched by what is in them' : ''}` : 'Find photos by place, camera, year, file name, or what is in them.'} />
       <form className="px-4 pb-3 sm:hidden" onSubmit={(e) => { e.preventDefault(); set('q', String(new FormData(e.currentTarget).get('q') ?? '').trim() || undefined) }}>
-        <div className="relative"><Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-zinc-400" /><input name="q" defaultValue={f.q} key={f.q} className="input pl-9" placeholder="Search" /></div>
+        <div className="relative"><Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-zinc-400" /><input name="q" defaultValue={f.q} key={f.q} className="input pl-9" placeholder="Search, e.g. beach, food, screenshots" /></div>
       </form>
       <div className="no-scrollbar flex gap-2 overflow-x-auto px-4 pb-4 sm:px-6">
         <Chip active={f.type === 'image'} onClick={() => set('type', f.type === 'image' ? undefined : 'image')}><ImageIcon className="size-4" />Photos</Chip>
@@ -93,7 +94,7 @@ export function SearchPage() {
       {!active ? <ExploreHome onPick={(k, v) => set(k, v)} /> : res.isPending ? <PageSpinner /> : res.isError ? (
         <p className="px-6 text-sm text-red-600">{res.error.message}</p>
       ) : items.length === 0 ? (
-        <Empty icon={<SearchX className="size-10" />} title="Nothing found">Try fewer words or remove a filter. Search looks at file names, captions, cameras, lenses and place names.</Empty>
+        <Empty icon={<SearchX className="size-10" />} title="Nothing found">Try fewer words or remove a filter. Search looks at file names, captions, cameras, lenses and place names. To find photos by what is in them (food, beach, screenshots), an admin can turn on Smart search under Admin › Maps, people & sharing.</Empty>
       ) : (
         <div className="px-2 sm:px-4">
           <AssetGrid items={items} onOpen={setViewing} sel={sel} onToggle={toggle} />

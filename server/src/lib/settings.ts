@@ -77,6 +77,7 @@ export type Settings = {
   }
   geocoding: { enabled: boolean; dataset: 'cities500' | 'cities1000' | 'cities5000' | 'cities15000' }
   faces: FaceSettings
+  smart: SmartSettings
   /** duoEnabled: let two people pair their libraries (see lib/duo.ts). */
   sharing: { publicLinksEnabled: boolean; maxLinkDays: number | null; duoEnabled: boolean }
   security: SecuritySettings
@@ -92,6 +93,17 @@ export type Settings = {
  */
 export type FaceSettings = {
   enabled: boolean
+}
+
+/**
+ * Smart search: find photos by what is in them ("beach", "food", "screenshot") and spot look-alike photos
+ * that are not byte-for-byte copies. Off until an admin turns it on, because it needs the CLIP model
+ * (about 420 MB, downloaded once to the data folder, see media/smart/models.ts). Runs on this server only.
+ * gpu: try the NVIDIA GPU (CUDA) first; falls back to the CPU when this build cannot use it.
+ */
+export type SmartSettings = {
+  enabled: boolean
+  gpu: boolean
 }
 
 export type ImportSettings = {
@@ -147,6 +159,7 @@ export const defaultSettings: Settings = {
   },
   geocoding: { enabled: true, dataset: 'cities1000' },
   faces: { enabled: false },
+  smart: { enabled: false, gpu: false },
   sharing: { publicLinksEnabled: true, maxLinkDays: null, duoEnabled: true },
   // Scanning is on (warn) by default whenever a ClamAV scanner is configured, as in docker-compose.yml.
   security: { virusScan: process.env.CLAMAV_HOST?.trim() ? 'warn' : 'off', scanMaxMB: 2000, maxImageMegapixels: 250 },

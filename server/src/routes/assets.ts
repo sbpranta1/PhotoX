@@ -12,6 +12,7 @@ import { absPath, getDefaultLocation, getLocation } from '../lib/storage'
 import { enqueue, enqueueMany } from '../jobs/queue'
 import { deleteAssetsPermanently } from '../jobs/handlers'
 import { facesReady, pruneEmptyPeople, removeFacesOfAssets } from '../media/faces'
+import { removeSmartOfAssets, smartReady } from '../media/smart'
 import { detectMedia } from '../media/mime'
 import { SNIFF_BYTES } from '../media/sniff'
 import { EncryptWriter } from '../lib/cryptfile'
@@ -224,6 +225,8 @@ assetRoutes.openapi(createRoute({
       // Nothing in the Locked folder is ever grouped into People.
       await removeFacesOfAssets(moved)
       await pruneEmptyPeople(user.id)
+      // ...nor found by Smart search.
+      await removeSmartOfAssets(moved)
       await db.delete(schema.albumAssets).where(inArray(schema.albumAssets.assetId, moved))
       await db.delete(schema.sharedLinkAssets).where(inArray(schema.sharedLinkAssets.assetId, moved))
       await db.update(schema.albums).set({ coverAssetId: null }).where(inArray(schema.albums.coverAssetId, moved))
@@ -236,6 +239,7 @@ assetRoutes.openapi(createRoute({
     await cascadeToMotion(r.map((x) => x.id), { isLocked: false })
     // Back in the normal library: look for faces again (they were thrown away when it was locked).
     if (r.length && (await facesReady())) await enqueueMany('faces.detect', r.map((x) => ({ assetId: x.id })), { priority: -5, maxAttempts: 2 })
+    if (r.length && (await smartReady())) await enqueueMany('smart.embed', r.map((x) => ({ assetId: x.id })), { priority: -5, maxAttempts: 2 })
     return c.json({ affected: r.length }, 200)
   }
   const set: Partial<Asset> | null =

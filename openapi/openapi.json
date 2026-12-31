@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "PhotoX API",
-    "version": "0.7.1",
+    "version": "0.7.2",
     "description": "Self-hosted photo library. Every feature of the web app is available here."
   },
   "servers": [

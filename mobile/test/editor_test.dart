@@ -41,6 +41,7 @@ AssetDetail fakeAsset({Edits? edits}) => AssetDetail(
   id: 'a1',
   ownerId: 'me',
   ownerName: 'Me',
+  fps: null,
   type: 'image',
   status: 'ready',
   mimeType: 'image/jpeg',

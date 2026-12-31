@@ -9,6 +9,7 @@ import '../../core/session.dart';
 import '../../core/theme.dart';
 import '../../widgets/px_image.dart';
 import 'video_controls.dart';
+import 'video_source.dart';
 
 /// One full-screen photo or video: fitted to the screen, pinch / double-tap
 /// zoom, and the grid thumbnail underneath while the preview streams in.
@@ -52,6 +53,9 @@ class _ViewerPageState extends ConsumerState<ViewerPage> with SingleTickerProvid
   VideoPlayerController? _live;
   bool _livePlaying = false;
   bool _holding = false;
+  bool _liveOpening = false;
+  // Bumped when the clip is dropped, so an open still in flight knows it is stale.
+  int _liveGen = 0;
 
   bool get _hasLive => widget.asset.type != 'video' && widget.asset.livePhotoVideoId != null;
 
@@ -90,22 +94,28 @@ class _ViewerPageState extends ConsumerState<ViewerPage> with SingleTickerProvid
     var c = _live;
     setState(() => _livePlaying = true);
     if (c == null) {
-      c = VideoPlayerController.networkUrl(
-        ref.read(apiProvider).getAssetsByIdVideoUrl(id),
-        httpHeaders: ref.read(authHeadersProvider),
-        videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
-      );
-      _live = c;
-      c.addListener(_onLive);
+      if (_liveOpening) return;
+      _liveOpening = true;
+      final gen = _liveGen;
+      VideoPlayerController? opened;
       try {
-        await c.initialize();
-        await c.setVolume(0);
+        // The clip is usually an iPhone HEVC .MOV: try it as stored, then the converted stream.
+        final src = await resolveVideo(ref.read(apiProvider), id);
+        opened = mounted && gen == _liveGen ? await _openLive(src) : null;
+        final fb = src.fallback;
+        if (opened == null && fb != null && mounted && gen == _liveGen) opened = await _openLive(fb);
       } catch (_) {
-        if (_live == c) _dropLive();
-        if (mounted) setState(() => _livePlaying = false);
+        opened = null;
+      } finally {
+        _liveOpening = false;
+      }
+      if (!mounted || gen != _liveGen) {
+        await opened?.dispose();
         return;
       }
-      if (_live != c || !mounted) return;
+      if (opened == null) return setState(() => _livePlaying = false);
+      _live = c = opened;
+      c.addListener(_onLive);
       if (!_livePlaying) return setState(() {});
     } else {
       await c.seekTo(Duration.zero);
@@ -113,6 +123,18 @@ class _ViewerPageState extends ConsumerState<ViewerPage> with SingleTickerProvid
     if (_live != c || !mounted || !_livePlaying) return;
     setState(() {});
     await c.play();
+  }
+
+  Future<VideoPlayerController?> _openLive(VideoSource src) async {
+    final c = src.controller(ref.read(authHeadersProvider), options: VideoPlayerOptions(mixWithOthers: true));
+    try {
+      await c.initialize();
+      await c.setVolume(0);
+      return c;
+    } catch (_) {
+      await c.dispose();
+      return null;
+    }
   }
 
   void _onLive() {
@@ -130,6 +152,7 @@ class _ViewerPageState extends ConsumerState<ViewerPage> with SingleTickerProvid
     final c = _live;
     _live = null;
     _livePlaying = false;
+    _liveGen++;
     if (c != null) {
       c.removeListener(_onLive);
       c.dispose();

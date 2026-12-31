@@ -2,7 +2,7 @@
 
 A self-hosted, invite-only Google Photos replacement for a family, running on your own Debian server. Your photos stay on your disks; nobody can sign up unless you invite them.
 
-**What it does today (v0.7.1)**
+**What it does today (v0.7.2)**
 - **One-command install and rebuild**: `sudo bash install.sh` sets up a fresh Debian or Ubuntu server (drives, Docker, access from outside, server hardening) after asking a few questions, and `install.sh --restore` brings everything back after the system drive dies. See [Quick install](#quick-install-one-command).
 - **Encrypted at rest**: every photo, video, thumbnail and backup dump is encrypted on disk (AES-256-GCM) with a key that only exists in memory after you type the passphrase. A stolen PC or copied drive gives nothing away. Uploads are checked by their real content and scanned for viruses (ClamAV). See [Security](#security-how-your-photos-are-protected).
 - Upload from the browser with duplicate detection, a justified timeline, full-screen viewer, albums, favorites, archive, trash and zip downloads.
@@ -434,7 +434,7 @@ rm -rf ~/photox-new                            # optional, afterwards
 ```
 **B. The app folder is a git checkout:** `cd /opt/photox && sudo bash update.sh`
 
-**C. From an archive or address:** `sudo bash /opt/photox/update.sh ~/photox-0.7.1.tar.gz` (a folder, `.tar.gz`, `.zip`, a download URL or a git URL all work).
+**C. From an archive or address:** `sudo bash /opt/photox/update.sh ~/photox-0.7.2.tar.gz` (a folder, `.tar.gz`, `.zip`, a download URL or a git URL all work).
 
 `update.sh` shows the upgrade notes of every version you skip and asks once, then: copies `.env` aside (`.env.bak.<date>`, last 5), saves the current version to `/var/backups/photox-app/` (last 3), copies the new files, refreshes the database/proxy/tunnel images, rebuilds PhotoX, restarts it, waits until it runs and removes old images. Migrations run automatically at start-up. **After every update PhotoX is locked: open it and unlock it with the passphrase.**
 
@@ -472,6 +472,7 @@ Check [CHANGELOG.md](CHANGELOG.md) for anything to do by hand. **From 0.5.0 on t
 | ffmpeg uses all CPU cores for hours after an import | That was 0.6.0 and earlier converting every video at upload. Update to 0.7.0 or later (step 15); videos are then only converted while someone watches |
 | CPU near 100% while one 4K/120 fps iPhone video plays (NVIDIA) | Fixed in 0.7.1: decoding and scaling moved to the GPU and the stream is capped at 60 fps. **Admin > Overview > Live usage** should show "nvenc (GPU decode + encode)" with low CPU |
 | Few iPhone photos show LIVE, or iPhone photo dates are hours off | Photos from iOS 18 on were stored without EXIF before 0.7.1. After updating it is repaired once by itself; **Admin > Jobs > Pair Live Photos** runs it again |
+| An iPhone video (or Live Photo) converts instead of playing straight away, or plays slowly over a fast connection | Fixed in 0.7.2: the browser's own "can I play this?" check is unreliable for HEVC and said no even when the video actually played; PhotoX now tries the original first and only falls back if it genuinely fails or stalls. Picking **Original** from the quality menu always worked around it meanwhile |
 | Place names missing | **Admin > Maps & sharing > Place names**: press **Download now**, then **Re-run place lookup for all photos** |
 | Overview shows a RAID warning | `cat /proc/mdstat` and `sudo mdadm --detail /dev/md0`. Replace the failed drive: `sudo mdadm /dev/md0 --remove /dev/sdX`, swap the disk, `sudo mdadm /dev/md0 --add /dev/sdY`, and watch it resync |
 | Someone forgot their password | An admin resets it in **Admin > Users & invites**. If they lost their authenticator phone and recovery codes, use **Reset 2-step** there too |

@@ -189,7 +189,7 @@ function Stage({ item, mime, playLive, onLive, onSwipe, onTap }: { item: Timelin
   if (item.type === 'video') {
     return (
       <div className="flex size-full items-center justify-center">
-        <VideoPlayer base={assetUrl(item.id)} poster={thumbUrl(item.id, 'preview', thumbVer(item))} downloadUrl={originalUrl(item.id, true)} className="size-full" />
+        <VideoPlayer base={assetUrl(item.id)} poster={thumbUrl(item.id, 'preview', thumbVer(item))} downloadUrl={originalUrl(item.id, true)} menuPos="right-3 top-16" className="size-full" />
       </div>
     )
   }

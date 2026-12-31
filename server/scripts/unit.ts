@@ -3,7 +3,7 @@ process.env.PHOTOX_DATA_DIR ??= `${process.env.TEMP ?? '/tmp'}/photox-unit`
 import sharp from 'sharp'
 import yazl from 'yazl'
 import { defaultSettings, type TranscodeSettings } from '../src/lib/settings'
-import { buildTranscodeArgs, encodePlans, parseBitrate, rotateFilters, streamFps, targetSize, transcodeReason, type VideoProbe } from '../src/media/video'
+import { buildTranscodeArgs, encodePlans, exceedsOptimalCaps, parseBitrate, rotateFilters, streamFps, targetSize, transcodeReason, type VideoProbe } from '../src/media/video'
 import { exifReadable } from '../src/media/metadata'
 import { parseFps } from '../src/routes/schemas'
 import { metaPatch } from '../src/jobs/imagemeta'
@@ -44,6 +44,8 @@ t('policy all', transcodeReason(P(), S({ policy: 'all' })) !== null)
 t('policy disabled', transcodeReason(P({ v: { codec: 'hevc' } }), S({ policy: 'disabled' })) === null)
 t('bitrate cap', /bitrate/.test(transcodeReason(P({ bitRate: 40e6 }), S({ policy: 'optimal', maxBitrate: '8M' })) ?? ''))
 t('bitrate cap ignored when only needed', transcodeReason(P({ bitRate: 40e6 }), S({ maxBitrate: '8M' })) === null)
+t('optimal cap: HEVC alone does not force the stream (the viewer\'s own browser decides)', exceedsOptimalCaps(P({ v: { codec: 'hevc' } }), S({ policy: 'optimal' })) === null)
+t('optimal cap: oversized still does', /1080/.test(exceedsOptimalCaps(P({ v: { width: 3840, height: 2160 } }), S({ policy: 'optimal' })) ?? ''))
 
 // --- sizing
 t('parseBitrate 8M', parseBitrate('8M') === 8e6)
@@ -119,6 +121,7 @@ const rPortrait = renditions(P({ v: { width: 1080, height: 1920 } }), S({ resolu
 t('renditions: portrait keeps orientation', rPortrait[0]?.width === 720 && rPortrait[0]?.height === 1280, rPortrait[0])
 t('codecString h264 high', /^avc1\.6400/.test(codecString(P()) ?? ''), codecString(P()))
 t('codecString hevc', /^hvc1\./.test(codecString(P({ v: { codec: 'hevc' } })) ?? ''))
+t('codecString: unmapped audio codec still gives the video part', codecString(P({ v: { codec: 'hevc' }, audio: { codec: 'alac', channels: 2, bitRate: 0 } })) === 'hvc1.1.6.L153.B0')
 
 // --- iPhone 4K 120 fps HDR (the clip that maxed out the CPU)
 t('streamFps: 120 -> 60 at 1080p', streamFps(P({ v: { fps: 120 } }), 1080, false) === 60)

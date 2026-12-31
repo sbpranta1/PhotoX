@@ -23,7 +23,7 @@ import { plainUrl, withPlainUrl } from '../lib/plainserve'
 import { getSettings, type TranscodeSettings } from '../lib/settings'
 import { absPath, getLocation } from '../lib/storage'
 import { demuxerFor } from './mime'
-import { displaySize, encodePlans, ffmpegPath, isHdr, parseBitrate, probeVideo, streamFps, targetSize, transcodeReason, urlInputArgs, type VideoProbe } from './video'
+import { displaySize, encodePlans, exceedsOptimalCaps, ffmpegPath, isHdr, parseBitrate, probeVideo, streamFps, targetSize, transcodeReason, urlInputArgs, type VideoProbe } from './video'
 
 export const SEG_SEC = 4
 const LADDER = [2160, 1440, 1080, 720, 480, 360]
@@ -122,7 +122,9 @@ export function codecString(p: VideoProbe): string | null {
   if (!vc) return null
   if (!p.audio) return vc
   const ac = ({ aac: 'mp4a.40.2', mp3: 'mp4a.6B', opus: 'opus', vorbis: 'vorbis', flac: 'flac', ac3: 'ac-3', eac3: 'ec-3' } as Record<string, string>)[p.audio.codec]
-  return ac ? `${vc},${ac}` : null
+  // An audio codec this map doesn't know is rare (Apple ALAC, PCM): still give the video codec, so canPlayType
+  // isn't refused outright over the one part of the string that's unsure.
+  return ac ? `${vc},${ac}` : vc
 }
 
 /** Container type to ask the browser about. */
@@ -148,9 +150,14 @@ export async function playbackInfo(a: Asset): Promise<PlaybackInfo> {
     return { policy: s.policy, preferStream: false, original: { mime: a.mimeType, codecs: null, width: a.width ?? 0, height: a.height ?? 0, durationSec: (a.durationMs ?? 0) / 1000, bitrate: 0, hdr: false, compatible: true, reason: null }, stream: { available: false, qualities: [] } }
   }
   const d = displaySize(p)
+  // Whether every browser could play the original as it is: informational only (the Playback schema says
+  // the viewer should still ask their own browser, which plays HEVC and 10-bit more often than this admits).
   const reason = transcodeReason(p, { ...s, policy: 'required' })
   const available = s.policy !== 'disabled' && !!ffmpegPath()
-  const preferStream = available && (s.policy === 'all' || (s.policy === 'optimal' && !!transcodeReason(p, s)))
+  // Force the stream only when the admin asked for every video, or the file is bigger than their cap. A codec
+  // or pixel format this check doesn't recognize is left to the viewer: their browser may well decode it, and
+  // VideoPlayer falls back to the stream itself if the original fails or stalls.
+  const preferStream = available && (s.policy === 'all' || (s.policy === 'optimal' && !!exceedsOptimalCaps(p, s)))
   return {
     policy: s.policy,
     preferStream,

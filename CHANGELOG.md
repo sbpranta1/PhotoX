@@ -6,6 +6,14 @@ When updating, read the **Upgrade notes** of every version you skip.
 
 ## [Unreleased]
 
+## [0.7.2] - 2026-12-31
+Fixes the video quality menu overlapping the top toolbar, Live Photos (and most iPhone videos) being forced onto the slower converted stream even though the browser could play the original fine, and tidies up when "optimal" conversion is actually needed.
+
+### Fixed
+- **iPhone (HEVC) video played the converted stream instead of the original even on a fast connection**, including Live Photos. The browser's own `canPlayType`/`MediaSource.isTypeSupported` check is known to answer "no" for HEVC even where it actually plays (an OS codec pack, Safari, most phones), so PhotoX trusted a false negative and streamed instead. It now tries the original first for HEVC and only falls back if playback genuinely fails or stalls, the same way it already recovers from other failures. A missing or unusual audio codec no longer blanks out the whole check either.
+- **"Pair Live Photos" / "optimal" conversion no longer treats a codec alone as a reason to force the stream.** `policy: optimal` forces the converted stream only when a video is above the admin's resolution or bitrate cap; whether a browser can decode the codec is left to the viewer, same as above.
+- **Video quality menu overlapped the viewer's top toolbar** (back, favorite, download, etc.), making both hard to read or tap. It now sits below the toolbar in the main viewer.
+
 ## [0.7.1] - 2026-12-30
 Live Photos from recent iPhones pair up again, 4K/120 fps HDR iPhone videos stream on the GPU instead of every CPU core, and the photo Info panel is laid out like Google Photos with a map and a Live Photo play button.
 

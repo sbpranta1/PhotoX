@@ -29,6 +29,8 @@ type Props = {
   /** Stretch the picture to the box (object-contain) instead of showing it at most at its own size. */
   fill?: boolean
   className?: string
+  /** Where the quality pill sits, when something else (a toolbar) occupies the usual top-right corner. */
+  menuPos?: string
 }
 
 /**
@@ -58,7 +60,13 @@ function canPlayOriginal(o: Playback['original']): boolean {
   const type = `${o.mime}; codecs="${o.codecs}"`
   const probe = document.createElement('video')
   if (probe.canPlayType(type) !== '') return true
-  return typeof MediaSource !== 'undefined' && MediaSource.isTypeSupported(type)
+  if (typeof MediaSource !== 'undefined' && MediaSource.isTypeSupported(type)) return true
+  // canPlayType/MediaSource are known to answer "no" for HEVC even where the OS or GPU plays it fine (an
+  // installed codec pack, Safari, most phones): a false negative here would force every iPhone video onto
+  // the slower converted stream. Try the original anyway; a real failure still falls back (onVideoError) or
+  // a stall still switches over (autoSwitch) within a few seconds.
+  if (/^(hvc1|hev1)/.test(o.codecs)) return true
+  return false
 }
 
 function choose(info: Playback, pref: Pref): Mode {
@@ -72,7 +80,7 @@ function choose(info: Playback, pref: Pref): Mode {
 
 const nativeHls = () => document.createElement('video').canPlayType('application/vnd.apple.mpegurl') !== ''
 
-function Player({ base, poster, downloadUrl, autoPlay = true, muted, controls = true, paused, onEnded, onFail, fill, className }: Props) {
+function Player({ base, poster, downloadUrl, autoPlay = true, muted, controls = true, paused, onEnded, onFail, fill, className, menuPos }: Props) {
   const ref = useRef<HTMLVideoElement>(null)
   const [info, setInfo] = useState<Playback | null>(null)
   const [pref, setPref] = useState<Pref>(() => localStorage.getItem(PREF_KEY) ?? 'auto')
@@ -222,7 +230,7 @@ function Player({ base, poster, downloadUrl, autoPlay = true, muted, controls = 
         onPlaying={() => clearTimeout(stall.current)} onSeeking={() => clearTimeout(stall.current)}
       />
       {controls && qualities.length > 0 && !error && (
-        <div className="absolute right-3 top-3 z-10">
+        <div className={cx('absolute z-10', menuPos ?? 'right-3 top-3')}>
           <button
             onClick={() => setMenu((m) => !m)} aria-label="Video quality" title="Video quality"
             className="flex items-center gap-1.5 rounded-full bg-black/50 px-3 py-1.5 text-xs text-white hover:bg-black/70"

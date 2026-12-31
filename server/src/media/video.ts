@@ -63,6 +63,19 @@ export function displaySize(p: VideoProbe) {
   return { width: swap ? v.height : v.width, height: swap ? v.width : v.height }
 }
 
+/**
+ * `policy: 'optimal'` also prefers the stream over a playable original when it is above the admin's
+ * resolution or bitrate cap: that part is about bandwidth, not whether any browser can decode it.
+ */
+export function exceedsOptimalCaps(p: VideoProbe, s: TranscodeSettings): string | null {
+  if (!p.video) return null
+  const { width, height } = displaySize(p)
+  if (s.resolution !== 'original' && Math.min(width, height) > Number(s.resolution)) return `larger than ${s.resolution}p`
+  const cap = parseBitrate(s.maxBitrate)
+  if (cap && p.bitRate > cap * 1.5) return `bitrate ${Math.round(p.bitRate / 1e6)} Mbps is above the ${s.maxBitrate} cap`
+  return null
+}
+
 /** Decide whether a video needs a browser-friendly copy. Returns the reason, or null if the original is fine. */
 export function transcodeReason(p: VideoProbe, s: TranscodeSettings): string | null {
   if (s.policy === 'disabled' || !p.video) return null
@@ -74,12 +87,7 @@ export function transcodeReason(p: VideoProbe, s: TranscodeSettings): string | n
   if (!codecOk) return `video codec ${v.codec} is not playable in every browser`
   if (!/^(yuv420p|yuvj420p|nv12)$/.test(v.pixFmt)) return `pixel format ${v.pixFmt} (10-bit or 4:2:2) is not widely supported`
   if (p.audio && !WEB_AUDIO.has(p.audio.codec)) return `audio codec ${p.audio.codec} is not playable in browsers`
-  if (s.policy === 'optimal') {
-    const { width, height } = displaySize(p)
-    if (s.resolution !== 'original' && Math.min(width, height) > Number(s.resolution)) return `larger than ${s.resolution}p`
-    const cap = parseBitrate(s.maxBitrate)
-    if (cap && p.bitRate > cap * 1.5) return `bitrate ${Math.round(p.bitRate / 1e6)} Mbps is above the ${s.maxBitrate} cap`
-  }
+  if (s.policy === 'optimal') return exceedsOptimalCaps(p, s)
   return null
 }
 

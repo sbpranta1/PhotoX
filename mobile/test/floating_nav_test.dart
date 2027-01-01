@@ -96,6 +96,11 @@ void main() {
     expect(circle.height, FloatingNavBar.height);
     expect(circle.bottom, 915 - 48 - 7);
     expect(search.center.dy, moreOrLessEquals(circle.center.dy, epsilon: 0.5));
+    // The selected capsule fills the pill's height (less its inset), not just the label's.
+    // Compared with the fitted row, since the wide test font makes the bar scale down.
+    final capsule = tester.getRect(find.byType(AnimatedContainer).first);
+    expect(capsule.height, moreOrLessEquals(tester.getRect(find.byType(FittedBox)).height, epsilon: 0.5));
+    expect(capsule.height, greaterThan(tester.getRect(find.text('Photos')).height * 1.6));
     for (final i in _items) {
       expect(
         tester.widget<Text>(find.text(i.label)).style?.fontWeight ?? DefaultTextStyle.of(tester.element(find.text(i.label))).style.fontWeight,

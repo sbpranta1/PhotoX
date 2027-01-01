@@ -23,8 +23,8 @@ class GlassColors {
   final Color text;
   final Color icon;
 
-  static const _dark = GlassColors._(Color(0xB844464B), Color(0xFF214567), Color(0xFFC9E6FC), Color(0xFFE3E3E3), Color(0xFFFFFFFF));
-  static const _light = GlassColors._(Color(0xCCF7F9FC), Color(0xFFD3E3FD), Color(0xFF041E49), Color(0xFF1F1F1F), Color(0xFF1F1F1F));
+  static const _dark = GlassColors._(Color(0x9444464B), Color(0xFF214567), Color(0xFFC9E6FC), Color(0xFFE3E3E3), Color(0xFFFFFFFF));
+  static const _light = GlassColors._(Color(0xB0F7F9FC), Color(0xFFD3E3FD), Color(0xFF041E49), Color(0xFF1F1F1F), Color(0xFF1F1F1F));
 
   static GlassColors of(BuildContext context) => Theme.of(context).colorScheme.brightness == Brightness.dark ? _dark : _light;
 }
@@ -94,6 +94,9 @@ class FloatingNavBar extends StatelessWidget {
                         height: height - _inset * 2,
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
+                          // The capsule fills the pill's height (40 of 56, as in
+                          // Google's) instead of shrinking to the label.
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [for (var i = 0; i < items.length; i++) _Tab(item: items[i], selected: i == selectedIndex, onTap: () => onSelected(i))],
                         ),
                       ),

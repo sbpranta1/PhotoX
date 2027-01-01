@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'app/app.dart';
 import 'core/config.dart';
 import 'core/session.dart';
+import 'core/theme.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -20,7 +21,8 @@ Future<void> main() async {
     ..maximumSizeBytes = 128 << 20;
   // Draw behind the status and navigation bars; screens handle insets.
   SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
-  SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(systemNavigationBarColor: Colors.transparent, statusBarColor: Colors.transparent));
+  // The same transparent bars as every screen; the app's AnnotatedRegion takes over from the first frame.
+  SystemChrome.setSystemUIOverlayStyle(overlayStyleFor(dark: PlatformDispatcher.instance.platformBrightness == Brightness.dark));
   // The server address is built in from config/photox.json, so a plain `flutter run` or
   // `flutter build apk` never asks for it. An explicit --dart-define still wins, and a web
   // build keeps talking to the site it is served from.

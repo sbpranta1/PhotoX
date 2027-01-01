@@ -12,6 +12,32 @@ class FloatingNavItem {
   final IconData selectedIcon;
 }
 
+/// Google Photos' colours for the floating glass controls, taken from its
+/// iOS app: a dark grey frosted fill, a navy capsule under the current tab,
+/// light blue for the selected label and near-white for the rest.
+class GlassColors {
+  const GlassColors._(this.fill, this.capsule, this.selected, this.text, this.icon);
+  final Color fill;
+  final Color capsule;
+  final Color selected;
+  final Color text;
+  final Color icon;
+
+  static const _dark = GlassColors._(Color(0xB844464B), Color(0xFF214567), Color(0xFFC9E6FC), Color(0xFFE3E3E3), Color(0xFFFFFFFF));
+  static const _light = GlassColors._(Color(0xCCF7F9FC), Color(0xFFD3E3FD), Color(0xFF041E49), Color(0xFF1F1F1F), Color(0xFF1F1F1F));
+
+  static GlassColors of(BuildContext context) => Theme.of(context).colorScheme.brightness == Brightness.dark ? _dark : _light;
+}
+
+/// The system's bottom inset (3-button bar or gesture handle). Read from the
+/// window as well, because a Scaffold body with a bottom bar has had it
+/// removed from its MediaQuery.
+double systemBottomInset(BuildContext context) {
+  final view = View.maybeOf(context);
+  final raw = view == null ? 0.0 : view.viewPadding.bottom / view.devicePixelRatio;
+  return math.max(raw, MediaQuery.viewPaddingOf(context).bottom);
+}
+
 /// The Google Photos style bottom bar: a frosted pill of text tabs where the
 /// selected one grows a tinted capsule with its icon, and a separate round
 /// glass search button next to it.
@@ -29,16 +55,24 @@ class FloatingNavBar extends StatelessWidget {
   /// Shows the round search button when set.
   final VoidCallback? onSearch;
 
-  static const height = 62.0;
-  static const _inset = 5.0;
-  static const _gap = 10.0;
+  // Google's measurements, in points: a 56 pill with the 40 capsule inset 8,
+  // an equally tall round search button 8 to its right.
+  static const height = 56.0;
+  static const _inset = 8.0;
+  static const _gap = 8.0;
+
+  /// Gap from the bottom of the screen to the bottom of the bar: just above
+  /// the system's nav buttons or gesture handle.
+  static double bottomOffset(BuildContext context) {
+    final inset = systemBottomInset(context);
+    return inset > 0 ? inset + 7 : 12;
+  }
 
   @override
   Widget build(BuildContext context) {
-    final safe = MediaQuery.paddingOf(context).bottom;
     final width = math.min(MediaQuery.sizeOf(context).width - 24, 560.0);
     return Padding(
-      padding: EdgeInsets.only(bottom: math.max(safe, 10)),
+      padding: EdgeInsets.only(bottom: bottomOffset(context)),
       child: Center(
         heightFactor: 1,
         child: SizedBox(
@@ -60,20 +94,14 @@ class FloatingNavBar extends StatelessWidget {
                         height: height - _inset * 2,
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
-                          children: [
-                            for (var i = 0; i < items.length; i++)
-                              _Tab(item: items[i], selected: i == selectedIndex, onTap: () => onSelected(i)),
-                          ],
+                          children: [for (var i = 0; i < items.length; i++) _Tab(item: items[i], selected: i == selectedIndex, onTap: () => onSelected(i))],
                         ),
                       ),
                     ),
                   ),
                 ),
               ),
-              if (onSearch != null) ...[
-                const SizedBox(width: _gap),
-                _SearchButton(onTap: onSearch!),
-              ],
+              if (onSearch != null) ...[const SizedBox(width: _gap), _SearchButton(onTap: onSearch!)],
             ],
           ),
         ),
@@ -85,9 +113,8 @@ class FloatingNavBar extends StatelessWidget {
 /// Frosted, softly shadowed shape: the nav pill, the search button and the
 /// timeline's floating month pill, menu button and selection bars.
 ///
-/// Translucent enough that photos stay visible through it (Google Photos'
-/// glass), with a hairline edge and a faint top light so it still reads as a
-/// surface over a busy grid.
+/// Google Photos' glass: a blurred dark grey (light grey in light mode) that
+/// lets the photos show through, with a faint light rim along the top.
 class GlassSurface extends StatelessWidget {
   const GlassSurface({super.key, required this.radius, required this.child, this.shadow = true});
   final double radius;
@@ -96,16 +123,19 @@ class GlassSurface extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final dark = scheme.brightness == Brightness.dark;
+    final dark = Theme.of(context).colorScheme.brightness == Brightness.dark;
+    final fill = GlassColors.of(context).fill;
     final shape = BorderRadius.circular(radius);
     return DecoratedBox(
       decoration: BoxDecoration(
         borderRadius: shape,
         boxShadow: shadow
             ? [
-                BoxShadow(color: Colors.black.withValues(alpha: dark ? 0.35 : 0.12), blurRadius: 24, offset: const Offset(0, 8)),
-                BoxShadow(color: Colors.black.withValues(alpha: dark ? 0.2 : 0.04), blurRadius: 2, offset: const Offset(0, 1)),
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: dark ? 0.16 : 0.06),
+                  blurRadius: 12,
+                  offset: const Offset(0, 2),
+                ),
               ]
             : null,
       ),
@@ -116,15 +146,11 @@ class GlassSurface extends StatelessWidget {
           child: DecoratedBox(
             decoration: BoxDecoration(
               borderRadius: shape,
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [
-                  Color.alphaBlend(Colors.white.withValues(alpha: dark ? 0.08 : 0.45), scheme.surfaceContainerHigh).withValues(alpha: dark ? 0.6 : 0.68),
-                  scheme.surfaceContainerHigh.withValues(alpha: dark ? 0.66 : 0.74),
-                ],
+              color: fill,
+              // The faint light rim along the top edge of Google's glass.
+              border: Border(
+                top: BorderSide(color: (dark ? Colors.white : Colors.black).withValues(alpha: dark ? 0.16 : 0.05), width: 0.7),
               ),
-              border: Border.all(color: (dark ? Colors.white : Colors.black).withValues(alpha: dark ? 0.12 : 0.06), width: 0.8),
             ),
             child: child,
           ),
@@ -142,13 +168,10 @@ class _Tab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final c = GlassColors.of(context);
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
     final duration = reduceMotion ? Duration.zero : const Duration(milliseconds: 260);
-    final dark = scheme.brightness == Brightness.dark;
-    // Google's tint: the brand colour, faint enough for the glass to show through.
-    final capsule = scheme.primary.withValues(alpha: dark ? 0.26 : 0.16);
-    final fg = selected ? (dark ? Color.lerp(scheme.primary, Colors.white, 0.25)! : scheme.primary) : scheme.onSurface.withValues(alpha: 0.78);
+    final fg = selected ? c.selected : c.text;
     return Semantics(
       selected: selected,
       button: true,
@@ -160,11 +183,8 @@ class _Tab extends StatelessWidget {
         child: AnimatedContainer(
           duration: duration,
           curve: Curves.easeOutCubic,
-          padding: EdgeInsets.symmetric(horizontal: selected ? 18 : 17),
-          decoration: ShapeDecoration(
-            shape: const StadiumBorder(),
-            color: selected ? capsule : capsule.withValues(alpha: 0),
-          ),
+          padding: EdgeInsets.fromLTRB(selected ? 12 : 15, 0, selected ? 13 : 15, 0),
+          decoration: ShapeDecoration(shape: const StadiumBorder(), color: selected ? c.capsule : c.capsule.withValues(alpha: 0)),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -174,21 +194,18 @@ class _Tab extends StatelessWidget {
                 curve: Curves.easeOutCubic,
                 child: selected
                     ? Padding(
-                        padding: const EdgeInsets.only(right: 8),
-                        child: Icon(item.selectedIcon, color: fg, size: 22),
+                        padding: const EdgeInsets.only(right: 7),
+                        child: Icon(item.selectedIcon, color: fg, size: 21),
                       )
-                    : const SizedBox(height: 22),
+                    : const SizedBox(height: 21),
               ),
               MediaQuery.withClampedTextScaling(
                 maxScaleFactor: 1.3,
                 child: AnimatedDefaultTextStyle(
                   duration: duration,
-                  style: TextStyle(
-                    color: fg,
-                    fontSize: 15,
-                    fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
-                    letterSpacing: -0.1,
-                  ),
+                  // Merged with the ambient style: a bare TextStyle here would drop
+                  // the app font and fall back to the platform default.
+                  style: DefaultTextStyle.of(context).style.merge(TextStyle(color: fg, fontSize: 14, fontWeight: FontWeight.w400, letterSpacing: 0)),
                   child: Text(item.label, maxLines: 1, softWrap: false),
                 ),
               ),
@@ -206,7 +223,6 @@ class _SearchButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     return Semantics(
       button: true,
       label: 'Search',
@@ -223,7 +239,7 @@ class _SearchButton extends StatelessWidget {
                 HapticFeedback.selectionClick();
                 onTap();
               },
-              child: Icon(Icons.search_rounded, size: 26, color: scheme.onSurface),
+              child: Icon(Icons.search_rounded, size: 24, color: GlassColors.of(context).icon),
             ),
           ),
         ),

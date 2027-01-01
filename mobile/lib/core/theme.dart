@@ -4,6 +4,21 @@ import 'package:dynamic_color/dynamic_color.dart';
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/services.dart';
 
+/// Status and navigation bar style for the whole app. Both bars are
+/// transparent so photos run under them, Android's 3-button bar included
+/// (the stock dark/light presets paint that bar solid black, which hid the
+/// bottom of the floating nav). Android still lays its own faint scrim under
+/// the 3 buttons so they stay readable over bright photos.
+SystemUiOverlayStyle overlayStyleFor({required bool dark}) => SystemUiOverlayStyle(
+  statusBarColor: Colors.transparent,
+  statusBarIconBrightness: dark ? Brightness.light : Brightness.dark,
+  statusBarBrightness: dark ? Brightness.dark : Brightness.light,
+  systemNavigationBarColor: Colors.transparent,
+  systemNavigationBarDividerColor: Colors.transparent,
+  systemNavigationBarIconBrightness: dark ? Brightness.light : Brightness.dark,
+  systemNavigationBarContrastEnforced: true,
+);
+
 /// PhotoX design system. Matches the web app (cyan brand, indigo accent, zinc
 /// neutrals) and leans dark-first: photos look best on near-black.
 abstract final class Px {
@@ -104,7 +119,7 @@ ThemeData buildTheme(Brightness brightness, {ColorScheme? dynamicScheme, TargetP
       elevation: 0,
       scrolledUnderElevation: 0,
       centerTitle: false,
-      systemOverlayStyle: dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark,
+      systemOverlayStyle: overlayStyleFor(dark: dark),
       titleTextStyle: text.titleLarge?.copyWith(fontWeight: FontWeight.w700),
     ),
     navigationBarTheme: NavigationBarThemeData(

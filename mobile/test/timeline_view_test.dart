@@ -43,19 +43,25 @@ class _AutoplayOff extends AutoplayModeNotifier {
   AutoplayMode build() => AutoplayMode.off;
 }
 
-Widget _host({bool floating = true, String first = '2024-12', List<Widget> actions = const []}) {
+/// [shell] mimics HomeShell: a bottom bar slot, which strips the system
+/// inset from the body's MediaQuery.
+Widget _host({bool floating = true, String first = '2024-12', List<Widget> actions = const [], bool shell = false}) {
   final data = TimelineData(
-    buckets: [TimelineBucket(month: first, count: 6), const TimelineBucket(month: '2024-08', count: 4)],
+    buckets: [
+      TimelineBucket(month: first, count: 6),
+      const TimelineBucket(month: '2024-08', count: 4),
+    ],
     months: {first: _month(first, 6), '2024-08': _month('2024-08', 4)},
     version: 1,
   );
   return ProviderScope(
-    overrides: [
-      timelineProvider(timelineMain).overrideWith(() => _FakeTimeline(timelineMain, data)),
-      autoplayModeProvider.overrideWith(_AutoplayOff.new),
-    ],
+    overrides: [timelineProvider(timelineMain).overrideWith(() => _FakeTimeline(timelineMain, data)), autoplayModeProvider.overrideWith(_AutoplayOff.new)],
     child: MaterialApp(
-      home: Scaffold(body: TimelineView(title: 'Photos', floatingTop: floating, actions: actions)),
+      home: Scaffold(
+        extendBody: shell,
+        body: TimelineView(title: 'Photos', floatingTop: floating, actions: actions),
+        bottomNavigationBar: shell ? const SizedBox(height: 111) : null,
+      ),
     ),
   );
 }
@@ -192,6 +198,42 @@ void main() {
       expect(tester.takeException(), isNull);
       expect(find.text('6 selected'), findsOneWidget);
       expect(tester.getRect(find.byKey(const ValueKey('action-bar'))).right, lessThanOrEqualTo(412));
+    });
+
+    testWidgets('the account and backup rows live in the grid menu, not on the grid', (tester) async {
+      await tester.pumpWidget(_host(actions: const [Text('Backed up')]));
+      await tester.pumpAndSettle();
+      expect(find.text('Backed up'), findsNothing);
+      expect(find.text('Account and settings'), findsNothing);
+      await tester.tap(find.byTooltip('Grid options'));
+      await tester.pumpAndSettle();
+      expect(find.text('Backed up'), findsOneWidget);
+      expect(find.text('Account and settings'), findsOneWidget);
+    });
+
+    testWidgets('the month pill is centred and not bold', (tester) async {
+      await tester.pumpWidget(_host());
+      await tester.pumpAndSettle();
+      final pill = tester.getRect(find.byKey(const ValueKey('month-pill')));
+      expect(pill.center.dx, moreOrLessEquals(400, epsilon: 1));
+      final style = tester.widget<Text>(find.descendant(of: find.byKey(const ValueKey('month-pill')), matching: find.byType(Text))).style!;
+      expect(style.fontWeight, FontWeight.w400);
+    });
+
+    testWidgets('the selection bar clears a 3-button nav bar inside the shell', (tester) async {
+      tester.view.physicalSize = const Size(412 * 3, 915 * 3);
+      tester.view.devicePixelRatio = 3;
+      tester.view.padding = const FakeViewPadding(top: 24 * 3, bottom: 48 * 3);
+      tester.view.viewPadding = const FakeViewPadding(top: 24 * 3, bottom: 48 * 3);
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(_host(shell: true));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('month-pill')));
+      await tester.pumpAndSettle();
+      expect(find.text('6 selected'), findsOneWidget);
+      final bar = tester.getRect(find.byKey(const ValueKey('action-bar')));
+      expect(bar.bottom, lessThanOrEqualTo(915 - 48));
+      expect(bar.bottom, greaterThanOrEqualTo(915 - 48 - 12));
     });
 
     testWidgets('the grid menu scrolls instead of overflowing in landscape', (tester) async {

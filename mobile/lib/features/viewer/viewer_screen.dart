@@ -444,7 +444,7 @@ class _ViewerScreenState extends ConsumerState<ViewerScreen> with SingleTickerPr
     );
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: SystemUiOverlayStyle.light,
+      value: overlayStyleFor(dark: true),
       child: CallbackShortcuts(
         bindings: {
           const SingleActivator(LogicalKeyboardKey.arrowLeft): () => _go(-1),

@@ -1,5 +1,6 @@
 import 'package:dynamic_color/dynamic_color.dart';
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -24,7 +25,12 @@ class PhotoxApp extends ConsumerWidget {
         routerConfig: router,
         scrollBehavior: const _PxScrollBehavior(),
         // Above every route, so no screen can appear before the lock is cleared.
-        builder: (context, child) => AppLock(child: child ?? const SizedBox.shrink()),
+        // The overlay style covers screens without an app bar (Photos); app
+        // bars inside still set their own.
+        builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
+          value: overlayStyleFor(dark: Theme.of(context).brightness == Brightness.dark),
+          child: AppLock(child: child ?? const SizedBox.shrink()),
+        ),
       ),
     );
   }

@@ -55,7 +55,14 @@ void main() {
       tester.view.physicalSize = Size(width * 3, 900 * 3);
       tester.view.devicePixelRatio = 3;
       addTearDown(tester.view.reset);
-      await tester.pumpWidget(_host(1, (_) {}, onSearch: () {}, media: (m) => m.copyWith(textScaler: const TextScaler.linear(2))));
+      await tester.pumpWidget(
+        _host(
+          1,
+          (_) {},
+          onSearch: () {},
+          media: (m) => m.copyWith(textScaler: const TextScaler.linear(2)),
+        ),
+      );
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
       final bar = tester.getRect(find.byType(FloatingNavBar));
@@ -75,6 +82,26 @@ void main() {
     expect(boxes, hasLength(_items.length));
     expect(boxes.every((w) => w.duration == Duration.zero), isTrue);
     expect(tester.widgetList<AnimatedSize>(find.byType(AnimatedSize)).every((w) => w.duration == Duration.zero), isTrue);
+  });
+
+  testWidgets('floats just above a 3-button nav bar, and the labels are regular weight', (tester) async {
+    tester.view.physicalSize = const Size(412 * 3, 915 * 3);
+    tester.view.devicePixelRatio = 3;
+    tester.view.padding = const FakeViewPadding(bottom: 48 * 3);
+    tester.view.viewPadding = const FakeViewPadding(bottom: 48 * 3);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(_host(0, (_) {}, onSearch: () {}));
+    final search = tester.getRect(find.byIcon(Icons.search_rounded));
+    final circle = tester.getRect(find.ancestor(of: find.byIcon(Icons.search_rounded), matching: find.byType(SizedBox)).first);
+    expect(circle.height, FloatingNavBar.height);
+    expect(circle.bottom, 915 - 48 - 7);
+    expect(search.center.dy, moreOrLessEquals(circle.center.dy, epsilon: 0.5));
+    for (final i in _items) {
+      expect(
+        tester.widget<Text>(find.text(i.label)).style?.fontWeight ?? DefaultTextStyle.of(tester.element(find.text(i.label))).style.fontWeight,
+        FontWeight.w400,
+      );
+    }
   });
 
   testWidgets('reserves at least its own height at the bottom', (tester) async {

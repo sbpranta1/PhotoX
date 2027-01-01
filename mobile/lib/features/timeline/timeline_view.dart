@@ -11,6 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../api/api_error.dart';
 import '../../api/models.g.dart';
 import '../../core/format.dart';
+import '../../core/session.dart';
 import '../../core/theme.dart';
 import '../../widgets/floating_nav.dart';
 import '../../widgets/logo.dart';
@@ -130,8 +131,11 @@ const _zoomPref = 'px.zoom';
 const _daysPref = 'px.grid.days';
 const _featuresPref = 'px.grid.features';
 
-/// Height of the floating pills (month, menu, selection) at the top.
-const _pillH = 44.0;
+/// Height of the floating month pill at the top (Google's is 36 pt).
+const _pillH = 36.0;
+
+/// The row of top controls and its round buttons (the ••• menu, close).
+const _btnH = 40.0;
 
 /// Height of the floating selection action bar; the nav's height, so the
 /// grid's bottom padding is the same whichever of the two is showing.
@@ -657,7 +661,7 @@ class _TimelineViewState extends ConsumerState<TimelineView> with SingleTickerPr
     _bottomPad = media.padding.bottom + Px.s4;
     final actionBar = _selecting && !_picking;
     // Room for the action bar where no nav reserves it (pushed screens, tablets).
-    if (actionBar) _bottomPad = math.max(_bottomPad, math.max(media.viewPadding.bottom, 10) + _actionBarH + Px.s4);
+    if (actionBar) _bottomPad = math.max(_bottomPad, FloatingNavBar.bottomOffset(context) + _actionBarH + Px.s4);
     _syncNav(actionBar && TickerMode.valuesOf(context).enabled);
     if (widget.reselectTab != null) {
       ref.listen(tabReselectProvider, (_, next) {
@@ -910,34 +914,21 @@ class _TimelineViewState extends ConsumerState<TimelineView> with SingleTickerPr
   /// Row of floating pills just under the status bar.
   Widget _pillRow(BuildContext context, {required Key key, required List<Widget> children, bool spread = false}) => Padding(
     key: key,
-    padding: EdgeInsets.fromLTRB(Px.s3, MediaQuery.paddingOf(context).top + (_barH - _pillH) / 2, Px.s3, 0),
+    padding: EdgeInsets.fromLTRB(Px.s2, MediaQuery.paddingOf(context).top + 5, Px.s2, 0),
     child: SizedBox(
-      height: _pillH,
+      height: _btnH,
       child: Row(mainAxisAlignment: spread ? MainAxisAlignment.spaceBetween : MainAxisAlignment.start, children: children),
     ),
   );
 
-  /// Photos: account and backup status, the month in view, and the grid menu.
+  /// Photos, as in Google's app: only the month in view, centred, and the
+  /// ••• grid menu (which also holds the account and backup status).
   Widget _floatingTop(BuildContext context) => _pillRow(
     context,
     key: const ValueKey('float'),
     children: [
-      // Capped so a busy backup label ("Backing up · 12,345") cannot push
-      // the month pill off; it scales down instead.
-      ConstrainedBox(
-        constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * 0.42),
-        child: GlassSurface(
-          radius: _pillH / 2,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 4),
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Row(mainAxisSize: MainAxisSize.min, children: [const AccountButton(), ...widget.actions]),
-            ),
-          ),
-        ),
-      ),
-      const SizedBox(width: Px.s2),
+      // Balances the ••• button so the month pill sits in the true centre.
+      const SizedBox(width: _btnH + Px.s2),
       Expanded(child: Center(child: _monthPill(context))),
       const SizedBox(width: Px.s2),
       _GlassIconButton(key: const ValueKey('grid-menu'), icon: Icons.more_horiz_rounded, tooltip: 'Grid options', onTap: () => _showGridMenu(context)),
@@ -947,7 +938,7 @@ class _TimelineViewState extends ConsumerState<TimelineView> with SingleTickerPr
   /// Selecting: close and count on the left; the month select-all (or the
   /// pick button) on the right. The actions live in the bar at the bottom.
   Widget _selectionTop(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final c = GlassColors.of(context);
     final n = _selected.length;
     final p = widget.pick;
     return _pillRow(
@@ -957,7 +948,7 @@ class _TimelineViewState extends ConsumerState<TimelineView> with SingleTickerPr
       children: [
         Flexible(
           child: GlassSurface(
-            radius: _pillH / 2,
+            radius: _btnH / 2,
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -974,7 +965,7 @@ class _TimelineViewState extends ConsumerState<TimelineView> with SingleTickerPr
                       maxLines: 1,
                       softWrap: false,
                       overflow: TextOverflow.fade,
-                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, letterSpacing: -0.2, color: scheme.onSurface),
+                      style: TextStyle(fontSize: 15, fontWeight: FontWeight.w400, color: c.text),
                     ),
                   ),
                 ),
@@ -985,7 +976,7 @@ class _TimelineViewState extends ConsumerState<TimelineView> with SingleTickerPr
         const SizedBox(width: Px.s2),
         if (p != null)
           FilledButton(
-            style: FilledButton.styleFrom(minimumSize: const Size(0, _pillH), shape: const StadiumBorder()),
+            style: FilledButton.styleFrom(minimumSize: const Size(0, _btnH), tapTargetSize: MaterialTapTargetSize.shrinkWrap, shape: const StadiumBorder()),
             onPressed: _selected.isEmpty || _pickBusy
                 ? null
                 : () async {
@@ -1007,7 +998,7 @@ class _TimelineViewState extends ConsumerState<TimelineView> with SingleTickerPr
   /// The month under the top controls. Tapping it selects every photo of
   /// that month (tap again to unselect them).
   Widget _monthPill(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final c = GlassColors.of(context);
     return ListenableBuilder(
       listenable: Listenable.merge([_scroll, _layoutTick]),
       builder: (context, _) {
@@ -1030,12 +1021,13 @@ class _TimelineViewState extends ConsumerState<TimelineView> with SingleTickerPr
               child: InkWell(
                 customBorder: const StadiumBorder(),
                 onTap: () => _toggleMonth(month),
-                child: Padding(
-                  padding: EdgeInsets.fromLTRB(_selecting ? 10 : 18, 0, 18, 0),
+                child: Container(
+                  height: _pillH,
+                  padding: EdgeInsets.fromLTRB(_selecting ? 8 : 19, 0, 19, 0),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      if (_selecting) ...[SelectCheck(selected: all, size: 22, onSurface: true), const SizedBox(width: Px.s2)],
+                      if (_selecting) ...[SelectCheck(selected: all, size: 20, onSurface: true), const SizedBox(width: Px.s2)],
                       Flexible(
                         child: MediaQuery.withClampedTextScaling(
                           maxScaleFactor: 1.3,
@@ -1047,7 +1039,7 @@ class _TimelineViewState extends ConsumerState<TimelineView> with SingleTickerPr
                               maxLines: 1,
                               softWrap: false,
                               overflow: TextOverflow.fade,
-                              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, letterSpacing: -0.2, color: scheme.onSurface),
+                              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w400, color: c.text),
                             ),
                           ),
                         ),
@@ -1126,7 +1118,7 @@ class _TimelineViewState extends ConsumerState<TimelineView> with SingleTickerPr
           opacity: show ? 1 : 0,
           duration: reduceMotion ? Duration.zero : Px.fast,
           child: Padding(
-            padding: EdgeInsets.only(bottom: math.max(media.viewPadding.bottom, 10)),
+            padding: EdgeInsets.only(bottom: FloatingNavBar.bottomOffset(context)),
             child: Center(
               heightFactor: 1,
               child: SizedBox(
@@ -1185,7 +1177,8 @@ class _TimelineViewState extends ConsumerState<TimelineView> with SingleTickerPr
   /// Google's "Personalize your grid" menu: dates, feature tiles, and the
   /// grid size (the same levels pinch-zoom steps through).
   Future<void> _showGridMenu(BuildContext context) {
-    final top = MediaQuery.paddingOf(context).top + _barH;
+    // Just under the ••• button it grows from (the row is top + 5, 40 tall).
+    final top = MediaQuery.paddingOf(context).top + (widget.floatingTop ? 5 + _btnH + Px.s2 : _barH);
     return showGeneralDialog<void>(
       context: context,
       useRootNavigator: true,
@@ -1207,6 +1200,7 @@ class _TimelineViewState extends ConsumerState<TimelineView> with SingleTickerPr
           child: StatefulBuilder(
             // Rebuilt after each change so the menu mirrors the grid behind it.
             builder: (c, rebuild) => GridMenu(
+              header: widget.floatingTop ? _MenuAccount(actions: widget.actions) : null,
               zoom: _zoom,
               showDays: _showDays,
               features: _features,
@@ -1272,8 +1266,8 @@ class _ZoomAwarePhysics extends ScrollPhysics {
   }
 }
 
-/// Soft fade under the status bar so the clock and the floating pills stay
-/// readable over photos scrolling beneath them.
+/// Google's fade under the status bar: dark behind the clock, gone by the
+/// top of the pills, so the pills themselves sit on the photos.
 class _TopScrim extends StatelessWidget {
   const _TopScrim();
 
@@ -1282,13 +1276,13 @@ class _TopScrim extends StatelessWidget {
     final surface = Theme.of(context).colorScheme.surface;
     return IgnorePointer(
       child: Container(
-        height: MediaQuery.paddingOf(context).top + _barH * 0.9,
+        height: MediaQuery.paddingOf(context).top + 8,
         decoration: BoxDecoration(
           gradient: LinearGradient(
             begin: Alignment.topCenter,
             end: Alignment.bottomCenter,
-            colors: [surface.withValues(alpha: 0.78), surface.withValues(alpha: 0.35), surface.withValues(alpha: 0)],
-            stops: const [0, 0.55, 1],
+            colors: [surface.withValues(alpha: 0.8), surface.withValues(alpha: 0.5), surface.withValues(alpha: 0)],
+            stops: const [0, 0.5, 1],
           ),
         ),
       ),
@@ -1309,11 +1303,11 @@ class _RoundIcon extends StatelessWidget {
     child: Material(
       type: MaterialType.transparency,
       child: InkResponse(
-        radius: _pillH / 2,
+        radius: _btnH / 2,
         onTap: onTap,
         child: SizedBox.square(
-          dimension: _pillH,
-          child: Icon(icon, size: 22, color: Theme.of(context).colorScheme.onSurface),
+          dimension: _btnH,
+          child: Icon(icon, size: 20, color: GlassColors.of(context).text),
         ),
       ),
     ),
@@ -1329,9 +1323,9 @@ class _GlassIconButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => SizedBox.square(
-    dimension: _pillH,
+    dimension: _btnH,
     child: GlassSurface(
-      radius: _pillH / 2,
+      radius: _btnH / 2,
       child: _RoundIcon(
         icon: icon,
         tooltip: tooltip,
@@ -1354,7 +1348,7 @@ class _ActionButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final c = GlassColors.of(context);
     return Tooltip(
       message: tooltip,
       child: Material(
@@ -1370,13 +1364,13 @@ class _ActionButton extends StatelessWidget {
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Icon(icon, size: 22, color: scheme.onSurface),
+                Icon(icon, size: 22, color: c.text),
                 const SizedBox(height: 3),
                 Text(
                   label,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: scheme.onSurface.withValues(alpha: 0.85)),
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w400, color: c.text),
                 ),
               ],
             ),
@@ -1387,10 +1381,55 @@ class _ActionButton extends StatelessWidget {
   }
 }
 
+/// The account and backup rows at the top of the Photos ••• menu, which on
+/// Google's layout has no avatar pill of its own.
+class _MenuAccount extends ConsumerWidget {
+  const _MenuAccount({required this.actions});
+  final List<Widget> actions;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final user = ref.watch(authProvider.select((a) => a.value?.user));
+    final scheme = Theme.of(context).colorScheme;
+    final name = user?.name.trim() ?? '';
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ListTile(
+          dense: true,
+          contentPadding: const EdgeInsets.symmetric(horizontal: Px.s4),
+          leading: const ExcludeSemantics(child: IgnorePointer(child: AccountButton())),
+          title: Text(
+            name.isEmpty ? 'Account' : name,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
+          ),
+          subtitle: Text('Account and settings', style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant)),
+          onTap: () => showAccountSheet(context),
+        ),
+        if (actions.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: Px.s3),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Row(mainAxisSize: MainAxisSize.min, children: actions),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
 /// The frosted "Personalize your grid" card behind the ••• button.
 class GridMenu extends StatelessWidget {
   const GridMenu({
     super.key,
+    this.header,
     required this.zoom,
     required this.showDays,
     required this.features,
@@ -1399,6 +1438,8 @@ class GridMenu extends StatelessWidget {
     required this.onFeatures,
   });
 
+  /// Shown above the grid options (the account and backup rows on Photos).
+  final Widget? header;
   final int zoom;
   final bool showDays;
   final bool features;
@@ -1434,6 +1475,7 @@ class GridMenu extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                if (header != null) ...[header!, Divider(height: Px.s5, indent: Px.s4, endIndent: Px.s4, color: scheme.outlineVariant.withValues(alpha: 0.4))],
                 Padding(
                   padding: const EdgeInsets.fromLTRB(Px.s4, Px.s1, Px.s4, Px.s1),
                   child: Text('Personalize your grid', style: head),

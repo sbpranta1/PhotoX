@@ -78,6 +78,7 @@ export const TimelineAsset = z.object({
   ownerId: z.string().uuid().optional().openapi({ description: 'Who owns this row (your Duo partner\'s items are read-only for you)' }),
   livePhotoVideoId: z.string().uuid().nullable().optional().openapi({ description: 'Live Photo: the id of the motion half; play it with /assets/{livePhotoVideoId}/video' }),
   editedAt: z.string().nullable().optional().openapi({ description: 'Set when the photo has edits; add it to the thumbnail URL to refresh caches' }),
+  hasClip: z.boolean().optional().openapi({ description: 'Video: a preview clip for autoplay exists (/assets/{id}/clip). Live Photos: the motion half has one, ask for /assets/{livePhotoVideoId}/clip.' }),
 }).openapi('TimelineAsset')
 
 const a = schema.assets
@@ -85,14 +86,16 @@ const a = schema.assets
 export const timelineCols = {
   id: a.id, type: a.type, status: a.status, width: a.width, height: a.height, takenAt: a.takenAt, durationMs: a.durationMs,
   isFavorite: a.isFavorite, thumbhash: a.thumbhash, deletedAt: a.deletedAt, ownerId: a.ownerId, edits: a.edits, editedAt: a.editedAt,
-  livePhotoVideoId: a.livePhotoVideoId,
+  livePhotoVideoId: a.livePhotoVideoId, clipPath: a.clipPath,
+  // A Live Photo plays its motion half's clip: say whether that one exists, so phones don't ask blind.
+  liveClipPath: sql<string | null>`(select m.clip_path from assets m where m.id = ${a.livePhotoVideoId})`,
 }
-type TRow = { takenAt: string; deletedAt: Date | null; ownerId: string; isFavorite: boolean; width: number | null; height: number | null; edits: unknown; editedAt: Date | null }
+type TRow = { takenAt: string; deletedAt: Date | null; ownerId: string; isFavorite: boolean; width: number | null; height: number | null; edits: unknown; editedAt: Date | null; clipPath?: string | null; liveClipPath?: string | null }
 /** Favorites are personal: someone else's heart never shows as yours. */
 export function toTimeline<T extends TRow>(r: T, uid: string) {
-  const { edits, ...rest } = r
+  const { edits, clipPath, liveClipPath, ...rest } = r
   return {
-    ...rest, ...editedSize(r.width, r.height, edits), isFavorite: r.ownerId === uid && r.isFavorite,
+    ...rest, hasClip: !!(clipPath || liveClipPath), ...editedSize(r.width, r.height, edits), isFavorite: r.ownerId === uid && r.isFavorite,
     takenAt: isoLocal(r.takenAt), deletedAt: r.deletedAt?.toISOString() ?? null, editedAt: r.editedAt?.toISOString() ?? null,
   }
 }

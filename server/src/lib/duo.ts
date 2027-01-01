@@ -55,7 +55,7 @@ export async function cloneAsset(src: Asset, ownerId: string, opts: { filename?:
   const [row] = await db.insert(schema.assets).values({
     ownerId, type: src.type, mimeType: src.mimeType, originalFilename: opts.filename ?? src.originalFilename, sizeBytes: src.sizeBytes,
     checksum: src.checksum, storageLocationId: src.storageLocationId, originalPath: src.originalPath,
-    thumbPath: ready ? src.thumbPath : null, previewPath: ready ? src.previewPath : null, encodedVideoPath: src.encodedVideoPath,
+    thumbPath: ready ? src.thumbPath : null, previewPath: ready ? src.previewPath : null, encodedVideoPath: src.encodedVideoPath, clipPath: ready ? src.clipPath : null,
     width: src.width, height: src.height, durationMs: src.durationMs, takenAt: src.takenAt, tzOffsetMin: src.tzOffsetMin,
     latitude: src.latitude, longitude: src.longitude, city: src.city, state: src.state, country: src.country,
     cameraMake: src.cameraMake, cameraModel: src.cameraModel, lensModel: src.lensModel, fNumber: src.fNumber, exposureTime: src.exposureTime,

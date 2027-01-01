@@ -1,6 +1,7 @@
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoPageTransitionsBuilder;
 import 'package:material_ui/material_ui.dart';
 import 'package:dynamic_color/dynamic_color.dart';
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/services.dart';
 
 /// PhotoX design system. Matches the web app (cyan brand, indigo accent, zinc
@@ -30,8 +31,44 @@ abstract final class Px {
   static const gridGap = 2.0;
 }
 
-ThemeData buildTheme(Brightness brightness, {ColorScheme? dynamicScheme}) {
+/// The bundled face for Android and desktop; iPhone and Mac use the system's
+/// SF Pro, which Flutter picks when the family is left unset.
+String? fontFamilyFor(TargetPlatform platform) => switch (platform) {
+  TargetPlatform.iOS || TargetPlatform.macOS => null,
+  _ => 'Inter',
+};
+
+/// A modern type scale on top of Material 3: big, bold, tightly tracked titles
+/// and calmer body text. Material's default tracking (+0.5 on body text) reads
+/// loose with both Inter and SF, so everything is pulled in; SF gets Apple's own
+/// tracking values, since Flutter does not apply them for the system font.
+TextTheme tuneTextTheme(TextTheme t, TargetPlatform platform) {
+  final sf = fontFamilyFor(platform) == null;
+  TextStyle? s(TextStyle? x, {double? size, FontWeight? w, required double inter, required double apple, double? height}) =>
+      x?.copyWith(fontSize: size, fontWeight: w, letterSpacing: sf ? apple : inter, height: height);
+  return t.copyWith(
+    displayLarge: s(t.displayLarge, w: FontWeight.w400, inter: -1.6, apple: -1.2),
+    displayMedium: s(t.displayMedium, w: FontWeight.w400, inter: -1.2, apple: -0.9),
+    displaySmall: s(t.displaySmall, w: FontWeight.w700, inter: -1.0, apple: -0.8),
+    // The expanded title of every large app bar ("Photos", "Collections").
+    headlineLarge: s(t.headlineLarge, size: 34, w: FontWeight.w700, inter: -0.9, apple: -0.6, height: 1.15),
+    headlineMedium: s(t.headlineMedium, size: 30, w: FontWeight.w700, inter: -0.8, apple: -0.5, height: 1.15),
+    headlineSmall: s(t.headlineSmall, w: FontWeight.w700, inter: -0.5, apple: -0.4),
+    titleLarge: s(t.titleLarge, w: FontWeight.w600, inter: -0.35, apple: -0.4),
+    titleMedium: s(t.titleMedium, w: FontWeight.w600, inter: -0.15, apple: -0.3),
+    titleSmall: s(t.titleSmall, w: FontWeight.w600, inter: -0.05, apple: -0.2),
+    bodyLarge: s(t.bodyLarge, inter: -0.1, apple: -0.35),
+    bodyMedium: s(t.bodyMedium, inter: 0, apple: -0.15),
+    bodySmall: s(t.bodySmall, inter: 0.1, apple: 0),
+    labelLarge: s(t.labelLarge, w: FontWeight.w600, inter: 0, apple: -0.2),
+    labelMedium: s(t.labelMedium, inter: 0.1, apple: -0.05),
+    labelSmall: s(t.labelSmall, inter: 0.2, apple: 0.05),
+  );
+}
+
+ThemeData buildTheme(Brightness brightness, {ColorScheme? dynamicScheme, TargetPlatform? platform}) {
   final dark = brightness == Brightness.dark;
+  final target = platform ?? defaultTargetPlatform;
   var scheme =
       dynamicScheme?.harmonized() ?? ColorScheme.fromSeed(seedColor: Px.brand, brightness: brightness, dynamicSchemeVariant: DynamicSchemeVariant.tonalSpot);
   if (dark) {
@@ -51,22 +88,16 @@ ThemeData buildTheme(Brightness brightness, {ColorScheme? dynamicScheme}) {
     useMaterial3: true,
     colorScheme: scheme,
     brightness: brightness,
-    fontFamily: 'Inter',
+    platform: target,
+    fontFamily: fontFamilyFor(target),
     visualDensity: VisualDensity.standard,
     splashFactory: InkSparkle.splashFactory,
   );
-  final text = base.textTheme.apply(bodyColor: scheme.onSurface, displayColor: scheme.onSurface);
+  final text = tuneTextTheme(base.textTheme.apply(bodyColor: scheme.onSurface, displayColor: scheme.onSurface), target);
 
   return base.copyWith(
     scaffoldBackgroundColor: scheme.surface,
-    textTheme: text.copyWith(
-      displaySmall: text.displaySmall?.copyWith(fontWeight: FontWeight.w700, letterSpacing: -1.0),
-      headlineMedium: text.headlineMedium?.copyWith(fontWeight: FontWeight.w700, letterSpacing: -0.6),
-      headlineSmall: text.headlineSmall?.copyWith(fontWeight: FontWeight.w700, letterSpacing: -0.4),
-      titleLarge: text.titleLarge?.copyWith(fontWeight: FontWeight.w600, letterSpacing: -0.3),
-      titleMedium: text.titleMedium?.copyWith(fontWeight: FontWeight.w600),
-      labelLarge: text.labelLarge?.copyWith(fontWeight: FontWeight.w600),
-    ),
+    textTheme: text,
     appBarTheme: AppBarTheme(
       backgroundColor: Colors.transparent,
       surfaceTintColor: Colors.transparent,
@@ -74,7 +105,7 @@ ThemeData buildTheme(Brightness brightness, {ColorScheme? dynamicScheme}) {
       scrolledUnderElevation: 0,
       centerTitle: false,
       systemOverlayStyle: dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark,
-      titleTextStyle: text.titleLarge?.copyWith(fontWeight: FontWeight.w700, letterSpacing: -0.3),
+      titleTextStyle: text.titleLarge?.copyWith(fontWeight: FontWeight.w700),
     ),
     navigationBarTheme: NavigationBarThemeData(
       backgroundColor: Colors.transparent,

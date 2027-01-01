@@ -148,6 +148,8 @@ export const assets = pgTable('assets', {
   phash: text('phash'),
   /** Browser-friendly MP4 rendition of a video (relative to storage location). */
   encodedVideoPath: text('encoded_video_path'),
+  /** Short silent low-res MP4 that autoplays in the grid (media/clip.ts). '' = could not be made. */
+  clipPath: text('clip_path'),
   city: text('city'),
   state: text('state'),
   country: text('country'),
@@ -180,6 +182,7 @@ export const assets = pgTable('assets', {
   index('assets_thumb_path_idx').on(t.thumbPath),
   index('assets_preview_path_idx').on(t.previewPath),
   index('assets_encoded_path_idx').on(t.encodedVideoPath),
+  index('assets_clip_path_idx').on(t.clipPath),
   index('assets_owner_taken_idx').on(t.ownerId, t.takenAt),
   index('assets_location_idx').on(t.storageLocationId),
   index('assets_deleted_idx').on(t.deletedAt).where(sql`deleted_at is not null`),

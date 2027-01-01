@@ -8,6 +8,7 @@ import '../../api/models.g.dart';
 import '../../core/format.dart';
 import '../../core/theme.dart';
 import '../../widgets/px_image.dart';
+import 'autoplay.dart';
 import 'layout.dart';
 
 String bulkVerb(String action) => switch (action) {
@@ -305,6 +306,7 @@ class TimelineTile extends ConsumerWidget {
     required this.small,
     required this.onTap,
     this.decodeHeight,
+    this.feature = false,
   });
 
   final TimelineAsset asset;
@@ -317,6 +319,9 @@ class TimelineTile extends ConsumerWidget {
   /// Physical decode height for the thumbnail (see thumbDecodeHeightFor).
   final int? decodeHeight;
 
+  /// A 2x2 highlight tile: bigger badges, and videos may play in place.
+  final bool feature;
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final scheme = Theme.of(context).colorScheme;
@@ -324,6 +329,8 @@ class TimelineTile extends ConsumerWidget {
     const shadow = [Shadow(color: Colors.black54, blurRadius: 6)];
     final badge = Theme.of(context).textTheme.labelSmall?.copyWith(color: Colors.white, fontWeight: FontWeight.w600, shadows: shadow);
     final check = small ? 18.0 : 22.0;
+    // Big tiles play a few silent seconds (not while picking items).
+    final clip = feature && !selecting ? autoplayClipId(a) : null;
     return Semantics(
       button: true,
       selected: selected,
@@ -347,12 +354,18 @@ class TimelineTile extends ConsumerWidget {
                   duration: Px.fast,
                   clipBehavior: Clip.antiAlias,
                   decoration: BoxDecoration(borderRadius: BorderRadius.circular(selected ? Px.rSm : 0)),
-                  child: Hero(
-                    tag: heroTag,
-                    child: PxImage(
-                      image: assetImage(ref, a, decodeHeight: decodeHeight),
-                      hash: a.thumbhash,
-                    ),
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      Hero(
+                        tag: heroTag,
+                        child: PxImage(
+                          image: assetImage(ref, a, decodeHeight: decodeHeight),
+                          hash: a.thumbhash,
+                        ),
+                      ),
+                      if (clip != null) AutoplayClip(key: ValueKey(clip), clipId: clip),
+                    ],
                   ),
                 ),
               ),

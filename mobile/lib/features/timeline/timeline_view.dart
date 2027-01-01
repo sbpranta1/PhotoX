@@ -701,30 +701,30 @@ class _TimelineViewState extends ConsumerState<TimelineView> with SingleTickerPr
         );
       case ItemKind.row:
         final row = it.row!;
-        var left = 0.0;
+        final rects = row.rects(Px.gridGap);
+        final dpr = MediaQuery.devicePixelRatioOf(context);
         final children = <Widget>[];
         for (var k = 0; k < it.assets.length; k++) {
           final a = it.assets[k];
-          final w = row.widths[k];
+          final r = rects[k];
+          final big = k == row.big;
           children.add(
-            Positioned(
-              left: left,
-              top: 0,
-              width: w,
-              height: row.height,
+            Positioned.fromRect(
+              rect: r,
               child: TimelineTile(
                 key: ValueKey(a.id),
                 asset: a,
                 heroTag: viewerHeroTag(widget.query, a.id),
                 selecting: _selecting,
                 selected: _selected.contains(a.id),
-                small: row.height < 90,
-                decodeHeight: _decodeH,
+                small: r.height < 90,
+                feature: big,
+                // A 2x2 tile needs a sharper decode than the grid's usual one.
+                decodeHeight: big ? thumbDecodeHeightFor(r.height, dpr) : _decodeH,
                 onTap: () => _open(a),
               ),
             ),
           );
-          left += w + Px.gridGap;
         }
         return Stack(clipBehavior: Clip.none, children: children);
     }

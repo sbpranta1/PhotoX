@@ -136,24 +136,24 @@ class _TimelineScrubberState extends State<TimelineScrubber> {
         return Stack(
           children: [
             ...marks,
-            if (_dragging)
-              Positioned(
-                right: 60,
-                top: thumbTop + _thumbH / 2 - 20,
-                child: Material(
-                  color: scheme.primaryContainer,
-                  elevation: 4,
-                  shadowColor: Colors.black54,
-                  borderRadius: BorderRadius.circular(20),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                    child: Text(
-                      widget.labelAt(p.pixels),
-                      style: t.titleSmall?.copyWith(color: scheme.onPrimaryContainer, fontWeight: FontWeight.w700),
-                    ),
+            // The month pill: rides beside the handle while scrolling, and turns
+            // into the bold accent bubble while it is dragged.
+            Positioned(
+              right: 58,
+              top: thumbTop + _thumbH / 2 - 18,
+              child: IgnorePointer(
+                child: AnimatedOpacity(
+                  opacity: show ? 1 : 0,
+                  duration: Px.fast,
+                  child: AnimatedScale(
+                    scale: _dragging ? 1.06 : 1,
+                    alignment: Alignment.centerRight,
+                    duration: Px.fast,
+                    child: MonthPill(label: widget.labelAt(p.pixels), strong: _dragging),
                   ),
                 ),
               ),
+            ),
             AnimatedPositioned(
               duration: _dragging ? Duration.zero : const Duration(milliseconds: 60),
               right: 0,
@@ -188,13 +188,17 @@ class _TimelineScrubberState extends State<TimelineScrubber> {
                         height: _thumbH,
                         child: Align(
                           alignment: Alignment.centerRight,
-                          child: Container(
-                            width: _dragging ? 40 : 34,
+                          child: AnimatedContainer(
+                            duration: Px.fast,
+                            curve: Px.emphasized,
+                            width: _dragging ? 42 : 36,
                             height: _thumbH,
+                            margin: const EdgeInsets.only(right: 4),
                             decoration: BoxDecoration(
-                              color: _dragging ? scheme.primary : scheme.surfaceContainerHighest,
-                              borderRadius: const BorderRadius.horizontal(left: Radius.circular(22)),
-                              boxShadow: const [BoxShadow(color: Colors.black38, blurRadius: 8, offset: Offset(0, 2))],
+                              color: _dragging ? scheme.primary : scheme.surfaceContainerHighest.withValues(alpha: 0.96),
+                              borderRadius: BorderRadius.circular(_thumbH / 2),
+                              border: Border.all(color: Colors.white.withValues(alpha: _dragging ? 0 : 0.08)),
+                              boxShadow: const [BoxShadow(color: Colors.black38, blurRadius: 12, offset: Offset(0, 3))],
                             ),
                             child: Icon(Icons.unfold_more_rounded, size: 20, color: _dragging ? scheme.onPrimary : scheme.onSurfaceVariant),
                           ),
@@ -208,6 +212,38 @@ class _TimelineScrubberState extends State<TimelineScrubber> {
           ],
         );
       },
+    );
+  }
+}
+
+/// Month and year in a rounded pill, frosted while scrolling, accent while
+/// the fast-scroll handle is held.
+class MonthPill extends StatelessWidget {
+  const MonthPill({super.key, required this.label, this.strong = false});
+  final String label;
+  final bool strong;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final t = Theme.of(context).textTheme;
+    return AnimatedContainer(
+      duration: Px.fast,
+      padding: EdgeInsets.symmetric(horizontal: strong ? 16 : 14, vertical: strong ? 9 : 7),
+      decoration: BoxDecoration(
+        color: strong ? scheme.primaryContainer : scheme.surfaceContainerHighest.withValues(alpha: 0.94),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: Colors.white.withValues(alpha: strong ? 0 : 0.08)),
+        boxShadow: const [BoxShadow(color: Colors.black38, blurRadius: 14, offset: Offset(0, 4))],
+      ),
+      child: Text(
+        label,
+        maxLines: 1,
+        style: (strong ? t.titleSmall : t.labelLarge)?.copyWith(
+          color: strong ? scheme.onPrimaryContainer : scheme.onSurface,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
     );
   }
 }

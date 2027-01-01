@@ -4,13 +4,14 @@ import 'package:material_ui/material_ui.dart';
 import '../../api/models.g.dart';
 import '../../core/theme.dart';
 import '../../widgets/px_image.dart';
+import '../backup/backup_widgets.dart';
 import '../timeline/timeline_view.dart';
 import 'memories_controller.dart';
 import 'story_screen.dart';
 
 /// Card size, and with it the height the timeline reserves for the strip.
-const _cardW = 148.0;
-const _cardH = _cardW * 4 / 3;
+const _cardW = 160.0;
+const _cardH = _cardW * 3 / 2;
 const memoriesStripHeight = _cardH + Px.s6;
 
 /// Width of the timeline's fast-scroll handle, kept free on the right so the
@@ -29,6 +30,7 @@ class PhotosTimeline extends ConsumerWidget {
     return TimelineView(
       title: 'Photos',
       showLogo: true,
+      actions: const [BackupStatusButton(), SizedBox(width: Px.s2)],
       header: cards.isEmpty ? null : const MemoriesStrip(),
       headerHeight: cards.isEmpty ? 0 : memoriesStripHeight,
     );
@@ -103,8 +105,8 @@ class MemoryCardTile extends ConsumerWidget {
                         gradient: LinearGradient(
                           begin: Alignment.bottomCenter,
                           end: Alignment.topCenter,
-                          colors: [Color(0x80000000), Color(0x00000000)],
-                          stops: [0, 0.34],
+                          colors: [Color(0xA6000000), Color(0x00000000)],
+                          stops: [0, 0.48],
                         ),
                       ),
                     ),
@@ -112,25 +114,32 @@ class MemoryCardTile extends ConsumerWidget {
                 ),
               ),
               Positioned(
-                left: Px.s2,
-                right: Px.s2,
-                bottom: Px.s3,
+                left: Px.s3,
+                right: Px.s3,
+                bottom: Px.s4,
                 child: Column(
                   children: [
                     Text(
                       card.title,
                       textAlign: TextAlign.center,
-                      maxLines: 2,
+                      maxLines: 3,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w700, height: 1.1),
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 22,
+                        fontWeight: FontWeight.w700,
+                        height: 1.05,
+                        letterSpacing: -0.5,
+                        shadows: [Shadow(color: Color(0x66000000), blurRadius: 12)],
+                      ),
                     ),
-                    const SizedBox(height: 2),
+                    const SizedBox(height: 4),
                     Text(
                       card.subtitle,
                       textAlign: TextAlign.center,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(color: Colors.white.withValues(alpha: 0.8), fontSize: 11),
+                      style: TextStyle(color: Colors.white.withValues(alpha: 0.85), fontSize: 12, fontWeight: FontWeight.w500),
                     ),
                   ],
                 ),

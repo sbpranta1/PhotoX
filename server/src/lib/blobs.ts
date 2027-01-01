@@ -10,7 +10,7 @@ import { absPath, getLocation } from './storage'
  */
 export async function pathInUse(locationId: string, rel: string): Promise<boolean> {
   const r = await rows(sql`select 1 from assets where storage_location_id = ${locationId} and (
-    original_path = ${rel} or thumb_path = ${rel} or preview_path = ${rel} or encoded_video_path = ${rel}
+    original_path = ${rel} or thumb_path = ${rel} or preview_path = ${rel} or encoded_video_path = ${rel} or clip_path = ${rel}
     or edited_thumb_path = ${rel} or edited_preview_path = ${rel}) limit 1`)
   return r.length > 0
 }
@@ -28,5 +28,5 @@ export async function releaseFiles(locationId: string, rels: (string | null | un
   return freed
 }
 
-export const assetFiles = (a: { originalPath: string; thumbPath: string | null; previewPath: string | null; encodedVideoPath: string | null; editedThumbPath?: string | null; editedPreviewPath?: string | null }) =>
-  [a.originalPath, a.thumbPath, a.previewPath, a.encodedVideoPath, a.editedThumbPath, a.editedPreviewPath].filter(Boolean) as string[]
+export const assetFiles = (a: { originalPath: string; thumbPath: string | null; previewPath: string | null; encodedVideoPath: string | null; editedThumbPath?: string | null; editedPreviewPath?: string | null; clipPath?: string | null }) =>
+  [a.originalPath, a.thumbPath, a.previewPath, a.encodedVideoPath, a.editedThumbPath, a.editedPreviewPath, a.clipPath].filter(Boolean) as string[]

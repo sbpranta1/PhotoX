@@ -11,7 +11,7 @@ import { modelDir, modelReport, modelStatus } from '../../media/faces/models'
 import { body, errors, json, OkSchema, secured } from '../schemas'
 import { deleteAllSmartData, smartProgress, smartReady, smartVectorCount } from '../../media/smart'
 import { engineStatus, usingTestSmartEngine } from '../../media/smart/engine'
-import { smartModelDir, smartModelReport, smartModelStatus } from '../../media/smart/models'
+import { smartModelDir, smartModelReport, smartModelStatus, smartModelsReady } from '../../media/smart/models'
 import { SettingsSchema } from './system'
 
 export const adminMediaRoutes = router()
@@ -176,6 +176,13 @@ adminMediaRoutes.openapi(createRoute({
   summary: 'Index whatever is not indexed yet (also happens by itself when Smart search is switched on)',
   responses: { 200: json(LivePhotoBackfill), ...errors },
 }), async (c) => {
+  // Also the retry after a failed download (a model download chains into the backfill by itself).
+  if (!(await smartModelsReady())) {
+    const busy = await hasActiveJob('smart.model.download')
+    if (!busy) await enqueue('smart.model.download', {}, { priority: -5, maxAttempts: 2 })
+    await audit(c, 'admin.smart.rescan')
+    return c.json({ queued: !busy }, 200)
+  }
   const busy = await hasActiveJob('smart.backfill')
   if (!busy) await enqueue('smart.backfill', {}, { priority: -5, maxAttempts: 2 })
   await audit(c, 'admin.smart.rescan')

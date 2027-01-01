@@ -1,15 +1,55 @@
 import 'dart:math' as math;
+import 'dart:ui' show Offset, Rect;
 
 import '../../api/models.g.dart';
 
-/// One justified row: assets [start, end) of a day, all at [height], with
+/// One row of tiles: assets [start, end) of a day, all at [height], with
 /// per-tile widths that exactly fill the available width.
+///
+/// A feature row ([big] >= 0) is two grid rows tall: the asset at index [big]
+/// fills a 2x2 square on one side and the rest fill the other columns as
+/// small squares, in order, row by row.
 class JustifiedRow {
-  const JustifiedRow(this.start, this.end, this.height, this.widths);
+  const JustifiedRow(this.start, this.end, this.height, this.widths, {this.big = -1, this.bigLeft = true, this.cell = 0});
   final int start;
   final int end;
   final double height;
   final List<double> widths;
+  final int big;
+  final bool bigLeft;
+
+  /// Small square size in a feature row.
+  final double cell;
+
+  bool get isFeature => big >= 0;
+
+  /// Where each tile sits, relative to the row's top left.
+  List<Rect> rects(double gap) {
+    if (!isFeature) {
+      final out = <Rect>[];
+      var left = 0.0;
+      for (final w in widths) {
+        out.add(Rect.fromLTWH(left, 0, w, height));
+        left += w + gap;
+      }
+      return out;
+    }
+    final n = end - start;
+    final smallCols = math.max(1, (n - 1) ~/ 2);
+    final bigX = bigLeft ? 0.0 : smallCols * (cell + gap);
+    final smallX = bigLeft ? height + gap : 0.0;
+    final out = <Rect>[];
+    var s = 0;
+    for (var k = 0; k < n; k++) {
+      if (k == big) {
+        out.add(Rect.fromLTWH(bigX, 0, height, height));
+      } else {
+        out.add(Rect.fromLTWH(smallX + (s % smallCols) * (cell + gap), (s ~/ smallCols) * (cell + gap), cell, cell));
+        s++;
+      }
+    }
+    return out;
+  }
 }
 
 /// Display aspect for a tile: real ratio when known, clamped so panoramas and
@@ -50,24 +90,81 @@ List<JustifiedRow> justify(List<double> aspects, double width, double target, do
 }
 
 /// Zoom levels for pinch / ctrl+wheel. Larger index = bigger thumbnails.
+///
+/// Tiles are square, [cols] across on a phone (Google Photos' grid); the
+/// roomier levels also lift videos and favourites into 2x2 feature tiles.
 class ZoomLevel {
-  const ZoomLevel(this.target, {this.days = true, this.label = ''});
-  final double target;
+  const ZoomLevel(this.cols, {this.days = true, this.label = '', this.features = false});
+  final int cols;
   final bool days;
   final String label;
+  final bool features;
 }
 
 const zoomLevels = [
-  ZoomLevel(64, days: false, label: 'Months'),
-  ZoomLevel(104, label: 'Compact'),
-  ZoomLevel(150, label: 'Comfortable'),
-  ZoomLevel(240, label: 'Large'),
+  ZoomLevel(7, days: false, label: 'Months'),
+  ZoomLevel(5, label: 'Compact'),
+  ZoomLevel(4, label: 'Comfortable', features: true),
+  ZoomLevel(3, label: 'Large', features: true),
 ];
 const defaultZoom = 2;
 
-/// Scales row targets on big screens so a desktop window is not a wall of
-/// tiny tiles, without making phones change.
-double scaledTarget(ZoomLevel z, double width) => z.target * (width / 420).clamp(1.0, 1.7);
+/// Columns at [width]: phones keep the level's count, bigger windows get more
+/// so a tablet or desktop is not a wall of huge tiles.
+int columnsFor(ZoomLevel z, double width) => math.max(2, (z.cols * (width / 420).clamp(1.0, 2.2)).round());
+
+/// Side of one square tile at [width].
+double scaledTarget(ZoomLevel z, double width, {double gap = 2}) {
+  final cols = columnsFor(z, width);
+  return math.max(1.0, (width - gap * (cols - 1)) / cols);
+}
+
+/// Worth a big tile: a video, or a photo someone hearted.
+bool isFeatureCandidate(TimelineAsset a) => a.type == 'video' || a.isFavorite;
+
+/// Square grid rows for one day, with an occasional 2x2 feature tile.
+///
+/// Deterministic, so the same photos always land in the same places. A
+/// feature needs a whole block (the big tile plus two rows of small ones
+/// beside it) and at least two plain rows since the last one, so big tiles
+/// stay a highlight rather than the pattern. [flip] alternates their side.
+List<JustifiedRow> squareRows(List<TimelineAsset> assets, int cols, double width, double gap, {bool features = false, int flip = 0}) {
+  final rows = <JustifiedRow>[];
+  if (assets.isEmpty || width <= 0) return rows;
+  final cell = math.max(1.0, (width - gap * (cols - 1)) / cols);
+  final block = 1 + 2 * (cols - 2);
+  final minGap = cols * 2;
+  var since = minGap;
+  var i = 0;
+  var side = flip;
+  while (i < assets.length) {
+    if (features && cols >= 3 && since >= minGap && assets.length - i >= block) {
+      final window = math.min(cols, assets.length - i);
+      var k = -1;
+      for (var j = 0; j < window; j++) {
+        if (isFeatureCandidate(assets[i + j])) {
+          k = j;
+          break;
+        }
+      }
+      if (k >= 0) {
+        final bigSize = cell * 2 + gap;
+        rows.add(
+          JustifiedRow(i, i + block, bigSize, [for (var j = 0; j < block; j++) j == k ? bigSize : cell], big: k, bigLeft: side.isEven, cell: cell),
+        );
+        side++;
+        since = 0;
+        i += block;
+        continue;
+      }
+    }
+    final end = math.min(i + cols, assets.length);
+    rows.add(JustifiedRow(i, end, cell, List.filled(end - i, cell)));
+    since += end - i;
+    i = end;
+  }
+  return rows;
+}
 
 enum ItemKind { spacer, month, day, row, placeholder }
 
@@ -126,15 +223,17 @@ List<TimelineItem> layoutMonth({
   double gap = 2,
 }) {
   final out = <TimelineItem>[TimelineItem.month(month, monthHeaderExtent, monthIndex)];
-  final target = scaledTarget(zoom, width);
+  final cols = columnsFor(zoom, width);
+  var flip = monthIndex;
   void addRows(int from, int to) {
     final slice = assets.sublist(from, to);
-    final rows = justify([for (final a in slice) tileAspect(a.width, a.height)], width, target, gap);
+    final rows = squareRows(slice, cols, width, gap, features: zoom.features, flip: flip);
     for (final r in rows) {
+      if (r.isFeature) flip++;
       out.add(
         TimelineItem.row(
           month,
-          JustifiedRow(r.start, r.end, r.height, r.widths),
+          r,
           slice.sublist(r.start, r.end),
           r.height + gap,
           monthIndex,
@@ -165,9 +264,8 @@ List<TimelineItem> layoutMonth({
 /// Height guess for a month that is not loaded yet, from its count alone.
 /// Assumes an average aspect of 1.0 and roughly one day header per 6 items.
 double estimateMonth(int count, double width, ZoomLevel zoom, {double gap = 2}) {
-  final target = scaledTarget(zoom, width);
-  final perRow = math.max(1.0, (width + gap) / (target + gap));
-  final rows = (count / perRow).ceil();
+  final target = scaledTarget(zoom, width, gap: gap);
+  final rows = (count / columnsFor(zoom, width)).ceil();
   final days = zoom.days ? math.max(1, (count / 6).ceil()) : 0;
   return monthHeaderExtent + rows * (target + gap) + days * dayHeaderExtent;
 }
@@ -316,15 +414,27 @@ class TimelineLayout {
   /// Index into [flat] of the tile at ([x], [y]) in list coordinates, or null
   /// when the point is over a header or gap row.
   int? assetAt(double x, double y, {double gap = 2}) {
-    final it = items[itemAt(y)];
+    final i = itemAt(y);
+    final it = items[i];
     final row = it.row;
     if (it.kind != ItemKind.row || row == null) return null;
-    var left = 0.0;
-    for (var k = 0; k < row.widths.length; k++) {
-      left += row.widths[k] + gap;
-      if (x < left) return it.firstGlobal + k;
+    // The tile under the point, or the nearest one when it is in a gap.
+    final p = Offset(x, y - starts[i]);
+    final rects = row.rects(gap);
+    var best = 0;
+    var bestD = double.infinity;
+    for (var k = 0; k < rects.length; k++) {
+      final r = rects[k];
+      if (r.contains(p)) return it.firstGlobal + k;
+      final dx = math.max(0.0, math.max(r.left - p.dx, p.dx - r.right));
+      final dy = math.max(0.0, math.max(r.top - p.dy, p.dy - r.bottom));
+      final d = dx * dx + dy * dy;
+      if (d < bestD) {
+        bestD = d;
+        best = k;
+      }
     }
-    return it.firstGlobal + row.widths.length - 1;
+    return it.firstGlobal + best;
   }
 
   /// The first and last+1 item index of the day that starts at [dayItem].

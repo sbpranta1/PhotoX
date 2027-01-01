@@ -35,7 +35,7 @@ Future<void> openLocked(BuildContext context) async {
     }
     if (!s.unlocked) {
       if (await unlockLockedWithBiometrics(container, api)) {
-        router.push('/library/locked');
+        router.push('/collections/locked');
         return;
       }
       if (!context.mounted) return;
@@ -47,7 +47,7 @@ Future<void> openLocked(BuildContext context) async {
       if (pin == null) return;
       if (context.mounted) await offerBiometricUnlock(context, pin);
     }
-    router.push('/library/locked');
+    router.push('/collections/locked');
   } catch (e) {
     messenger.showSnackBar(SnackBar(content: Text(ApiError.from(e).message)));
   }
@@ -266,7 +266,7 @@ class _LockedScreenState extends ConsumerState<LockedScreen> {
       emptyTitle: 'Nothing locked',
       emptyMessage: 'Select photos in Photos and pick Move to Locked. They stay hidden behind your PIN.',
       actions: [
-        IconButton(tooltip: 'Lock now', onPressed: () => context.canPop() ? context.pop() : context.go('/library'), icon: const Icon(Icons.lock_rounded)),
+        IconButton(tooltip: 'Lock now', onPressed: () => context.canPop() ? context.pop() : context.go('/collections'), icon: const Icon(Icons.lock_rounded)),
       ],
     );
   }

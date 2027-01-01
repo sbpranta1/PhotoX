@@ -5,14 +5,15 @@ import 'package:material_ui/material_ui.dart';
 import '../core/session.dart';
 import '../core/theme.dart';
 import '../features/albums/album_screen.dart';
-import '../features/albums/albums_screen.dart';
 import '../features/auth/connect_screen.dart';
 import '../features/auth/gate_screens.dart';
 import '../features/auth/login_screen.dart';
 import '../features/auth/vault_screen.dart';
+import '../features/backup/backup_screen.dart';
+import '../features/collections/collections_screen.dart';
+import '../features/collections/create_screen.dart';
 import '../features/home/home_shell.dart';
 import '../features/library/collections.dart';
-import '../features/library/library_screen.dart';
 import '../features/library/locked.dart';
 import '../features/library/shared_links_screen.dart';
 import '../features/memories/memories_strip.dart';
@@ -78,6 +79,24 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(path: '/login', pageBuilder: (c, s) => _fade(s, const LoginScreen())),
       GoRoute(path: '/gate/password', pageBuilder: (c, s) => _fade(s, const ChangePasswordGate())),
       GoRoute(path: '/gate/mfa', pageBuilder: (c, s) => _fade(s, const MfaSetupGate())),
+      GoRoute(path: '/backup', builder: (c, s) => const BackupScreen()),
+      // Search covers the whole screen, like Google Photos: it is pushed over the tabs.
+      GoRoute(
+        path: '/search',
+        builder: (c, s) => const SearchScreen(),
+        routes: [
+          GoRoute(
+            path: 'people',
+            builder: (c, s) => const PeopleScreen(),
+            routes: [
+              GoRoute(
+                path: ':id',
+                builder: (c, s) => PersonScreen(key: ValueKey(s.pathParameters['id']), id: s.pathParameters['id']!),
+              ),
+            ],
+          ),
+        ],
+      ),
       StatefulShellRoute.indexedStack(
         pageBuilder: (c, s, shell) => _fade(s, HomeShell(shell: shell)),
         branches: [
@@ -87,28 +106,21 @@ final routerProvider = Provider<GoRouter>((ref) {
           StatefulShellBranch(
             routes: [
               GoRoute(
-                path: '/search',
-                builder: (c, s) => const SearchScreen(),
+                path: '/collections',
+                builder: (c, s) => const CollectionsScreen(),
                 routes: [
-                  GoRoute(
-                    path: 'people',
-                    builder: (c, s) => const PeopleScreen(),
-                    routes: [
-                      GoRoute(
-                        path: ':id',
-                        builder: (c, s) => PersonScreen(key: ValueKey(s.pathParameters['id']), id: s.pathParameters['id']!),
-                      ),
-                    ],
-                  ),
+                  GoRoute(path: 'favorites', builder: (c, s) => const FavoritesScreen()),
+                  GoRoute(path: 'archive', builder: (c, s) => const ArchiveScreen()),
+                  GoRoute(path: 'trash', builder: (c, s) => const TrashScreen()),
+                  GoRoute(path: 'locked', builder: (c, s) => const LockedScreen()),
+                  GoRoute(path: 'links', builder: (c, s) => const SharedLinksScreen()),
                 ],
               ),
-            ],
-          ),
-          StatefulShellBranch(
-            routes: [
+              // Albums live in Collections now; only an album of its own has a page.
               GoRoute(
                 path: '/albums',
-                builder: (c, s) => const AlbumsScreen(),
+                redirect: (c, s) => s.uri.path == '/albums' || s.uri.path == '/albums/' ? '/collections' : null,
+                builder: (c, s) => const CollectionsScreen(),
                 routes: [
                   GoRoute(
                     path: ':id',
@@ -119,19 +131,7 @@ final routerProvider = Provider<GoRouter>((ref) {
             ],
           ),
           StatefulShellBranch(
-            routes: [
-              GoRoute(
-                path: '/library',
-                builder: (c, s) => const LibraryScreen(),
-                routes: [
-                  GoRoute(path: 'favorites', builder: (c, s) => const FavoritesScreen()),
-                  GoRoute(path: 'archive', builder: (c, s) => const ArchiveScreen()),
-                  GoRoute(path: 'trash', builder: (c, s) => const TrashScreen()),
-                  GoRoute(path: 'locked', builder: (c, s) => const LockedScreen()),
-                  GoRoute(path: 'links', builder: (c, s) => const SharedLinksScreen()),
-                ],
-              ),
-            ],
+            routes: [GoRoute(path: '/create', builder: (c, s) => const CreateScreen())],
           ),
         ],
       ),

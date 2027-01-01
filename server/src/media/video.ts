@@ -154,6 +154,10 @@ export function streamFps(p: VideoProbe, height: number, hdr: boolean): number {
   return src > max + 0.5 ? max : src
 }
 
+/** Software HDR to SDR (BT.709) tone map chain. Needs ffmpeg built with zimg (Debian's is). */
+export const tonemapFilter = (tonemap: string) =>
+  `zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=${tonemap}:desat=0,zscale=t=bt709:m=bt709:r=tv`
+
 /** Filters that turn a picture `cw` degrees clockwise (what ffmpeg's autorotate would add). */
 export function rotateFilters(cw: number): string[] {
   if (cw === 90) return ['transpose=clock']
@@ -190,7 +194,7 @@ export function buildTranscodeArgs({ input, inputArgs = [], output, probe, setti
   const seek = startSec > 0 ? ['-ss', startSec.toFixed(3)] : []
   const needScale = out.width !== disp.width || out.height !== disp.height
   // Scale first, then tone map: tone mapping is the slow part, so it runs on the smaller picture.
-  const tone = hdr ? `zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=${s.tonemap}:desat=0,zscale=t=bt709:m=bt709:r=tv` : ''
+  const tone = hdr ? tonemapFilter(s.tonemap) : ''
   const sw = (flags: string, tail: string[]) => [fpsFilter, needScale ? `scale=${out.width}:${out.height}:flags=${flags}` : '', tone, ...tail].filter(Boolean).join(',')
   // `fps` only drops frames and never touches pixels, so it also runs on GPU frames before the GPU scaler.
   const hw = (scale: string) => [fpsFilter, scale].filter(Boolean).join(',')

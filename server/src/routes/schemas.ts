@@ -76,6 +76,7 @@ export const AssetSchema = z.object({
   originalWidth: z.number().nullable(),
   originalHeight: z.number().nullable(),
   livePhotoVideoId: z.string().uuid().nullable().openapi({ description: 'Live Photo: the id of the motion half; play it with /assets/{livePhotoVideoId}/video' }),
+  hasClip: z.boolean().optional().openapi({ description: 'A preview clip for autoplay exists (/assets/{id}/clip). Missing from servers before v0.9.' }),
 }).openapi('Asset')
 
 export const isoLocal = (s: string) => s.replace(' ', 'T').slice(0, 19)
@@ -99,6 +100,6 @@ export function assetDto(a: Asset): z.infer<typeof AssetSchema> {
     lensModel: a.lensModel, fNumber: a.fNumber, exposureTime: a.exposureTime, iso: a.iso, focalLength: a.focalLength,
     description: a.description, thumbhash: a.thumbhash, isFavorite: a.isFavorite, isArchived: a.isArchived,
     deletedAt: a.deletedAt?.toISOString() ?? null, createdAt: a.createdAt.toISOString(),
-    hasEncodedVideo: !!a.encodedVideoPath, livePhotoVideoId: a.livePhotoVideoId,
+    hasEncodedVideo: !!a.encodedVideoPath, livePhotoVideoId: a.livePhotoVideoId, hasClip: !!a.clipPath,
   }
 }

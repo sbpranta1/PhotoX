@@ -18,12 +18,14 @@ const LANES: Record<string, Lane> = {
     // Admin-controlled at runtime (Video transcoding page).
     limit: async () => Math.max(1, Math.min(4, (await getSettings()).transcode.concurrency)),
   },
+  // Grid preview clips: a few seconds each, one at a time so they never crowd out thumbnails or playback.
+  clips: { types: ['video.clip'], workers: () => 1, active: 0 },
   // Face grouping is a background chore on someone's home PC: exactly one worker, and it yields to
   // everything else because its jobs are queued at a negative priority.
   faces: { types: ['faces.model.download', 'faces.detect', 'faces.cluster', 'faces.backfill'], workers: () => 1, active: 0 },
   // Smart search indexing: the same rules, in its own lane so a long People sweep does not hold it up.
   smart: { types: ['smart.model.download', 'smart.embed', 'smart.backfill'], workers: () => 1, active: 0 },
-  system: { types: ['trash.purge', 'storage.move', 'backup.run', 'maintenance', 'user.delete', 'geodata.download', 'places.backfill', 'storage.dedupe', 'duo.merge', 'duo.autosave', 'vault.migrate', 'uploads.cleanup', 'livephotos.backfill', 'images.meta', 'import.run'], workers: () => 1, active: 0 },
+  system: { types: ['trash.purge', 'storage.move', 'backup.run', 'maintenance', 'user.delete', 'geodata.download', 'places.backfill', 'storage.dedupe', 'duo.merge', 'duo.autosave', 'vault.migrate', 'uploads.cleanup', 'livephotos.backfill', 'images.meta', 'import.run', 'clips.backfill'], workers: () => 1, active: 0 },
 }
 
 const handlers = new Map<string, Handler>()

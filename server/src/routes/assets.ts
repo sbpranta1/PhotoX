@@ -283,6 +283,19 @@ assetRoutes.openapi(createRoute({
 })
 
 assetRoutes.openapi(createRoute({
+  method: 'get', path: '/assets/{id}/clip', tags, security: secured,
+  summary: 'Preview clip: about 3 silent seconds, small H.264 MP4, for autoplay in the grid (videos and Live Photo motion halves)',
+  request: { params: IdParam },
+  responses: { 200: { description: 'MP4', content: { 'video/mp4': { schema: z.string().openapi({ format: 'binary' }) } } }, 206: { description: 'Partial content' }, ...errors },
+}), async (c) => {
+  const a = await getViewableAsset(c, c.req.valid('param').id)
+  if (a.type !== 'video') fail(400, 'NOT_A_VIDEO', 'This item is a photo')
+  if (!a.clipPath) fail(404, 'NO_CLIP', a.clipPath === null ? 'The preview clip is not made yet' : 'This video has no preview clip')
+  const loc = await getLocation(a.storageLocationId)
+  return serveFile(c, absPath(loc, a.clipPath), 'video/mp4', { cache: 'private, max-age=2592000' })
+})
+
+assetRoutes.openapi(createRoute({
   method: 'get', path: '/assets/{id}/original', tags, security: secured, summary: 'Original file (supports Range for video streaming)',
   request: { params: IdParam, query: z.object({ download: z.enum(['1', 'true']).optional() }) },
   responses: { 200: { description: 'File' }, 206: { description: 'Partial content' }, ...errors },

@@ -21,7 +21,7 @@ function loadSecret(): string {
 }
 
 export const config = {
-  version: '0.8.0',
+  version: '0.9.0',
   isProd,
   port: Number(env.PORT ?? 3000),
   /** Loopback by default: reach it through the Cloudflare tunnel or a reverse proxy, never directly. */

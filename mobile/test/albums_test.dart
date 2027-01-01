@@ -6,6 +6,10 @@ import 'package:photox/api/client.g.dart';
 import 'package:photox/api/models.g.dart';
 import 'package:photox/features/albums/albums_controller.dart';
 import 'package:photox/features/albums/albums_screen.dart';
+import 'package:photox/features/collections/collections_screen.dart';
+import 'package:photox/features/collections/create_screen.dart';
+import 'package:photox/features/library/import_card.dart';
+import 'package:photox/features/people/people_controller.dart';
 import 'package:photox/features/library/locked.dart';
 import 'package:photox/features/library/shared_links_screen.dart';
 import 'package:photox/features/sharing/share_link_sheet.dart';
@@ -121,18 +125,24 @@ void main() {
     test('expiry choices', () => expect([for (final e in linkExpiries) e.$2], [null, 1, 7, 30]));
   });
 
-  testWidgets('albums tab shows cards and filters them', (tester) async {
+  testWidgets('collections shows the shortcuts, then album cards it can filter', (tester) async {
     FlutterSecureStorage.setMockInitialValues({});
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
           albumsProvider.overrideWith(() => _FakeAlbums([album('1', title: 'Beach'), album('2', title: 'Family', role: 'viewer')])),
+          runningImportProvider.overrideWith((ref) => Stream.value(null)),
+          peopleProvider(false).overrideWith((ref) async => const PeopleList(enabled: false, people: [], unassignedFaces: 0)),
         ],
-        child: const MaterialApp(home: Scaffold(body: AlbumsScreen())),
+        child: const MaterialApp(home: Scaffold(body: CollectionsScreen())),
       ),
     );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
+    for (final s in collectionShortcuts) {
+      expect(find.text(s.label), findsOneWidget);
+    }
+    await tester.scrollUntilVisible(find.text('Beach'), 200);
     expect(find.text('Beach'), findsOneWidget);
     expect(find.text('Family'), findsOneWidget);
     expect(find.text('3 items  ·  from Sam'), findsOneWidget);
@@ -143,6 +153,16 @@ void main() {
     await tester.pump();
     expect(find.text('Beach'), findsNothing);
     expect(find.text('Family'), findsOneWidget);
+  });
+
+  testWidgets('create offers an album now and flags the rest as coming soon', (tester) async {
+    await tester.pumpWidget(const ProviderScope(child: MaterialApp(home: Scaffold(body: CreateScreen()))));
+    await tester.pump();
+    expect(find.text('Album'), findsOneWidget);
+    expect(find.text('Soon'), findsNWidgets(createKinds.where((k) => !k.ready).length));
+    await tester.tap(find.text('Collage'));
+    await tester.pump();
+    expect(find.text('Collage is coming soon'), findsOneWidget);
   });
 
   testWidgets('share sheet needs a 4+ character password when one is on', (tester) async {

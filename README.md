@@ -2,18 +2,18 @@
 
 A self-hosted, invite-only Google Photos replacement for a family, running on your own Debian server. Your photos stay on your disks; nobody can sign up unless you invite them.
 
-**What it does today (v0.8.0)**
+**What it does today (v0.9.0)**
 - **One-command install and rebuild**: `sudo bash install.sh` sets up a fresh Debian or Ubuntu server (drives, Docker, access from outside, server hardening) after asking a few questions, and `install.sh --restore` brings everything back after the system drive dies. See [Quick install](#quick-install-one-command).
 - **Encrypted at rest**: every photo, video, thumbnail and backup dump is encrypted on disk (AES-256-GCM) with a key that only exists in memory after you type the passphrase. A stolen PC or copied drive gives nothing away. Uploads are checked by their real content and scanned for viruses (ClamAV). See [Security](#security-how-your-photos-are-protected).
 - Upload from the browser with duplicate detection, a justified timeline, full-screen viewer, albums, favorites, archive, trash and zip downloads.
 - Map of your photos (OpenStreetMap or **Google Maps**), search by text, date, place, camera and type (and, opt-in, by what is in a photo), an Explore page, "on this day" memories, and a near-duplicate finder.
-- Videos play as they are; only when a device can't play one, or the connection is too slow, PhotoX converts it **while it is being watched** (HLS, several qualities), with GPU acceleration (VAAPI, Quick Sync, NVENC, AMF). Nothing is converted at upload.
+- Videos play as they are; only when a device can't play one, or the connection is too slow, PhotoX converts it **while it is being watched** (HLS, several qualities), with GPU acceleration (VAAPI, Quick Sync, NVENC, AMF). Nothing is converted at upload. Each video (and each Live Photo's motion) gets a 3-second silent preview clip that big tiles in the phone app autoplay.
 - Albums shared with family (view only, or can add photos) with comments and likes, and public links with password, expiry and download control.
 - **Duo**: pair two accounts (for example you and your partner) so both phones' photos show up in one timeline, with files you both have stored only once.
 - Memories: "on this day", **Rediscover** (random days from your past) and automatically detected **Trips**.
 - A PIN-protected **Locked folder**, and basic edits (crop, rotate, mirror, brightness, contrast, saturation, filters) that never touch the original file.
 - An admin panel for users and invites, drives and RAID health, backups, sign-in security, video, maps and background jobs.
-- A full REST API with an OpenAPI spec, ready for the Flutter app (Android, Windows, iOS) that comes later.
+- A full REST API with an OpenAPI spec, and a Flutter phone app (Android, iOS) with **automatic backup** of the camera roll, a Google Photos-style grid and navigation, and autoplaying previews.
 
 See [CHANGELOG.md](CHANGELOG.md) for what changed in each release.
 
@@ -434,7 +434,7 @@ rm -rf ~/photox-new                            # optional, afterwards
 ```
 **B. The app folder is a git checkout:** `cd /opt/photox && sudo bash update.sh`
 
-**C. From an archive or address:** `sudo bash /opt/photox/update.sh ~/photox-0.8.0.tar.gz` (a folder, `.tar.gz`, `.zip`, a download URL or a git URL all work).
+**C. From an archive or address:** `sudo bash /opt/photox/update.sh ~/photox-0.9.0.tar.gz` (a folder, `.tar.gz`, `.zip`, a download URL or a git URL all work).
 
 `update.sh` shows the upgrade notes of every version you skip and asks once, then: copies `.env` aside (`.env.bak.<date>`, last 5), saves the current version to `/var/backups/photox-app/` (last 3), copies the new files, refreshes the database/proxy/tunnel images, rebuilds PhotoX, restarts it, waits until it runs and removes old images. Migrations run automatically at start-up. **After every update PhotoX is locked: open it and unlock it with the passphrase.**
 
@@ -467,6 +467,7 @@ Check [CHANGELOG.md](CHANGELOG.md) for anything to do by hand. **From 0.5.0 on t
 | Map is grey or tiles fail | The server and browser need internet. Behind your own proxy, the `Referrer-Policy` must not be `same-origin` or `no-referrer` (the bundled Caddyfile is correct) |
 | "Google Maps could not load" | Key typo, Maps JavaScript API not enabled, billing off, or the address you use is missing from the key's website list (it must match exactly, including `http`/`https` and the port). Ad blockers can block `maps.googleapis.com`. After changing the key, reload the page. Press **Show OpenStreetMap instead** to keep using the map meanwhile |
 | Google sign-in says `redirect_uri_mismatch` | The redirect URI in Google Cloud must match the one on **Admin > Sign-in & security** exactly. Set the Public URL first |
+| Smart search (or People) says `EACCES: permission denied, mkdir '/data/models/...'` | A folder under the data folder belongs to root, usually because it was made by hand with `sudo`. PhotoX runs as uid 1000: `sudo chown -R 1000:1000 <PHOTOX_ROOT>/data/models`, then **Index missing photos** (or switch the feature off and on) |
 | GPU test says "Permission denied" | `RENDER_GID` / `VIDEO_GID` in `.env` don't match `getent group render video`. Fix and `docker compose up -d` |
 | Videos don't play smoothly | **Admin > Video & GPU**: "When to convert" should not be "Never"; press **Test** to check the GPU. In the player, the gear menu picks a lower quality. **Admin > Overview > Live usage** shows the conversions running and how busy the GPU is |
 | ffmpeg uses all CPU cores for hours after an import | That was 0.6.0 and earlier converting every video at upload. Update to 0.7.0 or later (step 15); videos are then only converted while someone watches |

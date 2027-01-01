@@ -91,7 +91,11 @@ export async function downloadSmartModels(progress?: (p: Record<string, unknown>
     }
     smartModelStatus.lastDownloadAt = new Date().toISOString()
   } catch (e: any) {
-    smartModelStatus.error = String(e?.message ?? e)
+    const msg = String(e?.message ?? e)
+    // The usual cause: a folder under data/ made by root (by hand or by an old installer) that PhotoX (uid 1000) cannot write.
+    smartModelStatus.error = e?.code === 'EACCES' || e?.code === 'EPERM'
+      ? `${msg}. PhotoX runs as uid 1000 and cannot write there; on the host run: sudo chown -R 1000:1000 <your data folder>/models, then press Index missing photos`
+      : msg
     throw e
   } finally {
     smartModelStatus.downloading = false

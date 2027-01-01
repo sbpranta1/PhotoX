@@ -5,7 +5,6 @@ import 'package:material_ui/material_ui.dart';
 import '../../api/api_error.dart';
 import '../../api/models.g.dart';
 import '../../core/theme.dart';
-import '../home/home_shell.dart';
 import '../timeline/timeline_parts.dart';
 import 'album_widgets.dart';
 import 'albums_controller.dart';
@@ -39,95 +38,77 @@ Future<void> createAlbumAndOpen(BuildContext context, WidgetRef ref) async {
   }
 }
 
-class AlbumsScreen extends ConsumerStatefulWidget {
-  const AlbumsScreen({super.key});
+/// All / My albums / Shared.
+class AlbumFilterChips extends StatelessWidget {
+  const AlbumFilterChips({super.key, required this.value, required this.onChanged});
+  final AlbumFilter value;
+  final ValueChanged<AlbumFilter> onChanged;
 
   @override
-  ConsumerState<AlbumsScreen> createState() => _AlbumsScreenState();
+  Widget build(BuildContext context) => Wrap(
+    spacing: Px.s2,
+    children: [
+      for (final (v, label) in const [('all', 'All'), ('mine', 'My albums'), ('shared', 'Shared')])
+        ChoiceChip(label: Text(label), selected: value == v, onSelected: (_) => onChanged(v)),
+    ],
+  );
 }
 
-class _AlbumsScreenState extends ConsumerState<AlbumsScreen> {
-  AlbumFilter _filter = 'all';
+/// The album grid (or its empty, error and loading states) as one sliver.
+class AlbumsSliver extends ConsumerWidget {
+  const AlbumsSliver({super.key, required this.filter});
+  final AlbumFilter filter;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final async = ref.watch(albumsProvider);
-    final wide = MediaQuery.sizeOf(context).width >= 840;
-    final bottom = MediaQuery.paddingOf(context).bottom;
     final all = async.value;
-
-    final Widget content;
     if (all != null) {
-      final list = filterAlbums(all, _filter);
-      content = list.isEmpty
-          ? SliverFillRemaining(
-              hasScrollBody: false,
-              child: EmptyState(
-                icon: _filter == 'shared' ? Icons.people_alt_outlined : Icons.photo_album_outlined,
-                title: _filter == 'shared' ? 'No shared albums' : 'No albums yet',
-                message: _filter == 'shared'
-                    ? 'Albums you share, and albums people share with you, show up here.'
-                    : 'Group photos into albums. Select photos in Photos and pick Add to album, or start one here.',
-                action: _filter == 'shared'
-                    ? null
-                    : FilledButton.tonalIcon(
-                        onPressed: () => createAlbumAndOpen(context, ref),
-                        icon: const Icon(Icons.add_rounded),
-                        label: const Text('New album'),
-                      ),
-              ),
-            )
-          : _grid(list);
-    } else if (async.hasError) {
-      content = SliverFillRemaining(
-        hasScrollBody: false,
-        child: EmptyState(
-          icon: Icons.cloud_off_rounded,
-          title: "Couldn't load albums",
-          message: ApiError.from(async.error!).message,
-          action: FilledButton.tonalIcon(
-            onPressed: () => ref.invalidate(albumsProvider),
-            icon: const Icon(Icons.refresh_rounded),
-            label: const Text('Try again'),
+      final list = filterAlbums(all, filter);
+      if (list.isEmpty) {
+        return SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: Px.s6),
+            child: EmptyState(
+              icon: filter == 'shared' ? Icons.people_alt_outlined : Icons.photo_album_outlined,
+              title: filter == 'shared' ? 'No shared albums' : 'No albums yet',
+              message: filter == 'shared'
+                  ? 'Albums you share, and albums people share with you, show up here.'
+                  : 'Group photos into albums. Select photos in Photos and pick Add to album, or start one here.',
+              action: filter == 'shared'
+                  ? null
+                  : FilledButton.tonalIcon(
+                      onPressed: () => createAlbumAndOpen(context, ref),
+                      icon: const Icon(Icons.add_rounded),
+                      label: const Text('New album'),
+                    ),
+            ),
+          ),
+        );
+      }
+      return _grid(list);
+    }
+    if (async.hasError) {
+      return SliverToBoxAdapter(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: Px.s6),
+          child: EmptyState(
+            icon: Icons.cloud_off_rounded,
+            title: "Couldn't load albums",
+            message: ApiError.from(async.error!).message,
+            action: FilledButton.tonalIcon(
+              onPressed: () => ref.invalidate(albumsProvider),
+              icon: const Icon(Icons.refresh_rounded),
+              label: const Text('Try again'),
+            ),
           ),
         ),
       );
-    } else {
-      content = const SliverFillRemaining(hasScrollBody: false, child: Center(child: CircularProgressIndicator()));
     }
-
-    return RefreshIndicator(
-      edgeOffset: MediaQuery.paddingOf(context).top + 64,
-      onRefresh: () => ref.read(albumsProvider.notifier).refresh().catchError((_) {}),
-      child: CustomScrollView(
-        physics: const AlwaysScrollableScrollPhysics(),
-        slivers: [
-          SliverAppBar.large(
-            title: const Text('Albums'),
-            actions: [
-              IconButton(tooltip: 'New album', onPressed: () => createAlbumAndOpen(context, ref), icon: const Icon(Icons.add_rounded)),
-              if (!wide)
-                const Padding(
-                  padding: EdgeInsets.only(left: Px.s1, right: Px.s4),
-                  child: AccountButton(),
-                ),
-            ],
-          ),
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(Px.s4, 0, Px.s4, Px.s3),
-              child: Wrap(
-                spacing: Px.s2,
-                children: [
-                  for (final (v, label) in const [('all', 'All'), ('mine', 'My albums'), ('shared', 'Shared')])
-                    ChoiceChip(label: Text(label), selected: _filter == v, onSelected: (_) => setState(() => _filter = v)),
-                ],
-              ),
-            ),
-          ),
-          content,
-          SliverPadding(padding: EdgeInsets.only(bottom: bottom + Px.s4)),
-        ],
+    return const SliverToBoxAdapter(
+      child: Padding(
+        padding: EdgeInsets.all(Px.s8),
+        child: Center(child: CircularProgressIndicator()),
       ),
     );
   }

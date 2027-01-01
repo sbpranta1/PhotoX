@@ -10,21 +10,25 @@ import '../../core/theme.dart';
 import '../../widgets/floating_nav.dart';
 import '../../widgets/logo.dart';
 import '../auth/server_chip.dart';
+import '../backup/backup_controller.dart';
+import '../backup/backup_widgets.dart';
 import '../legal/legal_links.dart';
 import '../security/app_lock.dart';
 import '../security/delete_account.dart';
+import '../timeline/autoplay.dart';
 
 const _dests = [
   FloatingNavItem(label: 'Photos', icon: Icons.photo_outlined, selectedIcon: Icons.photo_rounded),
-  FloatingNavItem(label: 'Search', icon: Icons.search_rounded, selectedIcon: Icons.manage_search_rounded),
-  FloatingNavItem(label: 'Albums', icon: Icons.photo_album_outlined, selectedIcon: Icons.photo_album_rounded),
-  FloatingNavItem(label: 'Library', icon: Icons.video_library_outlined, selectedIcon: Icons.video_library_rounded),
+  FloatingNavItem(label: 'Collections', icon: Icons.photo_library_outlined, selectedIcon: Icons.photo_library_rounded),
+  FloatingNavItem(label: 'Create', icon: Icons.auto_awesome_outlined, selectedIcon: Icons.auto_awesome_rounded),
 ];
+
+void _openSearch(BuildContext context) => context.push('/search');
 
 /// Adaptive frame: a floating pill bar on phones, a rail on tablets and
 /// desktop (like Google Photos on large screens). Each tab keeps its own
 /// navigation stack and scroll position.
-class HomeShell extends StatelessWidget {
+class HomeShell extends ConsumerWidget {
   const HomeShell({super.key, required this.shell});
   final StatefulNavigationShell shell;
 
@@ -34,7 +38,9 @@ class HomeShell extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    // Keeps backup alive for as long as someone is signed in, whichever tab is showing.
+    ref.listen(backupProvider, (_, _) {});
     final wide = MediaQuery.sizeOf(context).width >= 840;
     final scheme = Theme.of(context).colorScheme;
     if (wide) {
@@ -44,9 +50,15 @@ class HomeShell extends StatelessWidget {
             NavigationRail(
               selectedIndex: shell.currentIndex,
               onDestinationSelected: _select,
-              leading: const Padding(
-                padding: EdgeInsets.symmetric(vertical: Px.s4),
-                child: PxLogo(size: 36),
+              leading: Padding(
+                padding: const EdgeInsets.symmetric(vertical: Px.s4),
+                child: Column(
+                  children: [
+                    const PxLogo(size: 36),
+                    const SizedBox(height: Px.s4),
+                    IconButton.filledTonal(tooltip: 'Search', onPressed: () => _openSearch(context), icon: const Icon(Icons.search_rounded)),
+                  ],
+                ),
               ),
               trailing: const Expanded(
                 child: Align(
@@ -68,7 +80,7 @@ class HomeShell extends StatelessWidget {
     return Scaffold(
       extendBody: true,
       body: shell,
-      bottomNavigationBar: FloatingNavBar(items: _dests, selectedIndex: shell.currentIndex, onSelected: _select),
+      bottomNavigationBar: FloatingNavBar(items: _dests, selectedIndex: shell.currentIndex, onSelected: _select, onSearch: () => _openSearch(context)),
     );
   }
 }
@@ -155,6 +167,8 @@ class _AccountSheet extends ConsumerWidget {
             subtitle: Text('${s?.serverUrl == null ? '' : Uri.parse(s!.serverUrl!).host}  ·  v${s?.info?.version ?? '?'}'),
             onLongPress: () => showServerSheet(context),
           ),
+          const _BackupTile(),
+          const AutoplayTile(),
           const AppLockTile(),
           const LegalLinksTile(),
           const Divider(),
@@ -169,6 +183,25 @@ class _AccountSheet extends ConsumerWidget {
           const DeleteAccountTile(),
         ],
       ),
+    );
+  }
+}
+
+class _BackupTile extends ConsumerWidget {
+  const _BackupTile();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final d = describeBackup(ref.watch(backupProvider));
+    return ListTile(
+      leading: Icon(d.icon),
+      title: Text(d.title),
+      subtitle: Text(d.detail, maxLines: 1, overflow: TextOverflow.ellipsis),
+      trailing: const Icon(Icons.chevron_right_rounded),
+      onTap: () {
+        Navigator.pop(context);
+        context.push('/backup');
+      },
     );
   }
 }

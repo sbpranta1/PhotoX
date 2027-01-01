@@ -6,6 +6,23 @@ When updating, read the **Upgrade notes** of every version you skip.
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-31
+The phone app grows up: automatic backup of the camera roll, a Google Photos-style look (floating glass navigation, a tighter grid with big highlight tiles, SF Pro on iPhone) and video tiles that play a few silent seconds as you scroll.
+
+### Added
+- **Automatic backup in the phone app** (Android and iPhone). Pick the albums to back up, Wi-Fi only or also on mobile data, and whether to include videos; it asks for photo access, uploads new items in resumable pieces (large videos survive a dropped connection), skips anything the server already has, and shows progress in the Photos bar and on a new Backup screen. It runs while the app is open and picks up where it left off; there is no OS background task yet, so keep the app open for a first big backup.
+- **Preview clips.** The server makes a 3-second silent H.264 clip (320 px on the short side) of every video and Live Photo motion, right after upload and, for existing libraries, once in the background at low priority (newest first, one at a time). Served at `GET /api/assets/{id}/clip`; `Asset` and `TimelineAsset` have a new `hasClip` flag (for a Live Photo in the timeline it means its motion half has one). A clip that fails is tried once more before the video is marked as having none; merging duplicate files keeps whichever copy's clip exists. HDR clips are tone mapped with the admin's tone-map setting.
+- **Autoplay in the phone app.** Big tiles play their clip muted and looping, at most two at a time, only when mostly on screen, never while flinging, in the viewer's background or with reduce-motion on. Setting in the account sheet: **On Wi-Fi only** (default), **Always**, **Off**. A clip that won't open (slow network) is skipped for 30 s, then longer each time, instead of for the rest of the session.
+
+### Changed
+- **New navigation in the phone app**: a floating frosted pill with Photos, Collections and Create, and a separate round search button. **Collections** holds Favorites, Places, Shared links, Archive, Locked folder, Trash, People and albums; **Create** starts a new album (collage, highlight video, animation and more are marked "coming soon").
+- **Grid**: 2 px gaps, 4 columns by default (scales with screen width), square tiles with 2x2 highlight tiles for videos and favorites, a month pill on the fast-scroll handle, and taller memory cards with big titles.
+- **Type**: SF Pro on iPhone, tuned Inter on Android, with tighter large headlines.
+
+### Upgrade notes
+- One database migration (`0009_preview_clips`, a new `clip_path` column on `assets`) runs on start. After it, a background job queues a clip for every existing video; on a 20k-item library with a few thousand videos expect it to take a while at one clip at a time. It needs ffmpeg (already in the standard image).
+- Update the server before (or together with) the phone app; the app works with an older server but nothing autoplays.
+
 ## [0.8.0] - 2026-12-31
 Smart search: find photos by what is in them (`beach`, `food`, `screenshots`, `dog`), fully local and opt-in. The Duplicates page uses the same model to catch edited copies, crops and bursts that the fingerprint missed.
 
@@ -16,6 +33,7 @@ Smart search: find photos by what is in them (`beach`, `food`, `screenshots`, `d
 ### Changed
 - **Smarter duplicates.** With Smart search on, the Duplicates page merges the fingerprint groups with look-alikes found by the model: cropped, brightened or filtered copies (which the fingerprint scores as different) at every level, and burst shots taken minutes apart at the "Similar shots" level. The page says when this is in use.
 - `GET /api/search` and `GET /api/duplicates` return a new `smart` flag.
+- **Index missing photos** also retries a failed model download, and a permission error says how to fix it (`chown 1000:1000` on the models folder).
 
 ### Upgrade notes
 - One database migration (`0008_smart_search`, a new `asset_embeddings` table) runs on start. Nothing changes until an admin switches Smart search on.

@@ -12,7 +12,7 @@ import '../timeline/timeline_view.dart';
 TimelineQuery viewQuery(String view) => (view: view, albumId: null, who: 'all');
 
 Widget backButton(BuildContext context) =>
-    IconButton(tooltip: 'Back', onPressed: () => context.canPop() ? context.pop() : context.go('/library'), icon: const Icon(Icons.arrow_back_rounded));
+    IconButton(tooltip: 'Back', onPressed: () => context.canPop() ? context.pop() : context.go('/collections'), icon: const Icon(Icons.arrow_back_rounded));
 
 class FavoritesScreen extends StatelessWidget {
   const FavoritesScreen({super.key});

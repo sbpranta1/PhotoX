@@ -25,6 +25,8 @@ import { releaseSmartEngine } from './media/smart/engine'
 import { enqueue, hasActiveJob, startWorkers, stopWorkers } from './jobs/queue'
 import { startScheduler } from './jobs/scheduler'
 import { stopAllStreams } from './media/stream'
+import { videosWithoutClip } from './media/clip'
+import { ffmpegPath } from './media/video'
 
 export { readMarker, writeMarker, type VaultMarker } from './lib/marker'
 
@@ -130,6 +132,11 @@ export async function onVaultUnlocked({ firstTime }: vault.UnlockInfo) {
   // Up to v0.7.0, iPhone photos from iOS 18 on were stored without EXIF (jobs/imagemeta.ts). Read them again;
   // that job pairs Live Photos afterwards.
   if (!marker.imageMetaRefreshed && !(await hasActiveJob('images.meta'))) await enqueue('images.meta', {}, { priority: 0, maxAttempts: 2 })
+  // Grid preview clips (v0.9): videos that never had one get queued. Once done this finds nothing.
+  // Clip jobs from fresh uploads may be queued too; the backfill only adds the ones still missing.
+  if (ffmpegPath() && !(await hasActiveJob('clips.backfill')) && (await videosWithoutClip(1)).length) {
+    await enqueue('clips.backfill', {}, { priority: -3, maxAttempts: 2 })
+  }
 }
 
 export async function onVaultLocked() {

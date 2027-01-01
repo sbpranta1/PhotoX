@@ -1,18 +1,20 @@
+import 'dart:ui' show Offset, Rect;
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:photox/api/models.g.dart';
 import 'package:photox/core/format.dart';
 import 'package:photox/features/timeline/layout.dart';
 import 'package:photox/features/timeline/timeline_controller.dart';
 
-TimelineAsset asset(String id, String takenAt, {double w = 4000, double h = 3000}) => TimelineAsset(
+TimelineAsset asset(String id, String takenAt, {double w = 4000, double h = 3000, String type = 'image', bool fav = false}) => TimelineAsset(
   id: id,
-  type: 'image',
+  type: type,
   status: 'ready',
   width: w,
   height: h,
   takenAt: takenAt,
   durationMs: null,
-  isFavorite: false,
+  isFavorite: fav,
   thumbhash: null,
   deletedAt: null,
 );
@@ -54,6 +56,81 @@ void main() {
       expect(tileAspect(10000, 100), 2.6);
       expect(tileAspect(100, 10000), 0.5);
       expect(tileAspect(null, 5), 1);
+    });
+  });
+
+  group('square grid', () {
+    List<TimelineAsset> day(int n, {Set<int> videos = const {}, Set<int> favs = const {}}) => [
+      for (var i = 0; i < n; i++) asset('a$i', '2024-03-10T12:00:00', type: videos.contains(i) ? 'video' : 'image', fav: favs.contains(i)),
+    ];
+    bool overlap(Rect a, Rect b) => a.intersect(b).width > 0.01 && a.intersect(b).height > 0.01;
+
+    test('plain rows are square tiles that fill the width', () {
+      final rows = squareRows(day(10), 4, 400, 2);
+      expect([for (final r in rows) r.end - r.start], [4, 4, 2]);
+      final cell = (400 - 2 * 3) / 4;
+      for (final r in rows) {
+        expect(r.isFeature, isFalse);
+        expect(r.height, closeTo(cell, 1e-9));
+      }
+      expect(rows.first.rects(2).last.right, closeTo(400, 1e-9));
+    });
+
+    test('a video becomes a 2x2 tile beside two rows of small ones', () {
+      final rows = squareRows(day(9, videos: {1}), 4, 400, 2, features: true);
+      final f = rows.first;
+      expect(f.isFeature, isTrue);
+      expect((f.start, f.end, f.big), (0, 5, 1));
+      final cell = (400 - 2 * 3) / 4;
+      expect(f.height, closeTo(cell * 2 + 2, 1e-9));
+      final rects = f.rects(2);
+      expect(rects[1], Rect.fromLTWH(0, 0, f.height, f.height));
+      for (var i = 0; i < rects.length; i++) {
+        expect(rects[i].right, lessThanOrEqualTo(400 + 1e-9));
+        expect(rects[i].bottom, lessThanOrEqualTo(f.height + 1e-9));
+        for (var j = i + 1; j < rects.length; j++) {
+          expect(overlap(rects[i], rects[j]), isFalse, reason: '$i and $j overlap');
+        }
+      }
+      // Small tiles keep their order, row by row, in the columns beside it.
+      expect(rects[0].topLeft, Offset(f.height + 2, 0));
+      expect(rects[2].topLeft, Offset(f.height + 2 + cell + 2, 0));
+      expect(rects[3].top, closeTo(cell + 2, 1e-9));
+    });
+
+    test('big tiles stay a highlight: spaced out and alternating sides', () {
+      final rows = squareRows(day(40, favs: {0, 5, 6, 20}), 4, 400, 2, features: true);
+      final features = rows.where((r) => r.isFeature).toList();
+      // 0 starts one; 5 and 6 come too soon after it; 20 is far enough away.
+      expect([for (final r in features) r.start + r.big], [0, 20]);
+      expect(features[0].bigLeft, isNot(features[1].bigLeft));
+      expect(rows.last.end, 40);
+    });
+
+    test('a day too small for a block, or a compact zoom, stays plain', () {
+      expect(squareRows(day(4, videos: {0}), 4, 400, 2, features: true).every((r) => !r.isFeature), isTrue);
+      expect(zoomLevels[1].features, isFalse);
+      expect(zoomLevels[defaultZoom].features, isTrue);
+    });
+
+    test('tablets get more columns, phones keep the level', () {
+      expect(columnsFor(zoomLevels[defaultZoom], 390), 4);
+      expect(columnsFor(zoomLevels[defaultZoom], 1000), greaterThan(6));
+    });
+
+    test('hit testing finds the big tile and the small ones beside it', () {
+      final l = TimelineLayout.build(
+        buckets: [TimelineBucket(month: '2024-03', count: 9)],
+        months: {'2024-03': day(9, videos: {1})},
+        width: 400,
+        zoom: zoomLevels[defaultZoom],
+      );
+      final i = l.items.indexWhere((it) => it.kind == ItemKind.row);
+      expect(l.items[i].row!.isFeature, isTrue);
+      final y = l.starts[i];
+      expect(l.assetAt(20, y + 20), l.items[i].firstGlobal + 1);
+      expect(l.assetAt(390, y + 20), l.items[i].firstGlobal + 2);
+      expect(l.assetAt(390, y + 150), l.items[i].firstGlobal + 4);
     });
   });
 

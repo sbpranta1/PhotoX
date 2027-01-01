@@ -3,6 +3,7 @@ process.env.PHOTOX_DATA_DIR ??= `${process.env.TEMP ?? '/tmp'}/photox-unit`
 import sharp from 'sharp'
 import yazl from 'yazl'
 import { defaultSettings, type TranscodeSettings } from '../src/lib/settings'
+import { buildClipArgs, CLIP, clipSize, clipWindow } from '../src/media/clip'
 import { buildTranscodeArgs, encodePlans, exceedsOptimalCaps, parseBitrate, rotateFilters, streamFps, targetSize, transcodeReason, type VideoProbe } from '../src/media/video'
 import { exifReadable } from '../src/media/metadata'
 import { parseFps } from '../src/routes/schemas'
@@ -424,6 +425,25 @@ t('meta refresh: Live Photo id stored', mp.livePhotoCid === CID)
 t('meta refresh: nothing found still marks it read', JSON.stringify(metaPatch({ width: 1, height: 1, latitude: null, livePhotoCid: null, cameraMake: 'X' }, {})) === '{"exif":{}}')
 t('fps: ffprobe fractions', parseFps('120/1') === 120 && parseFps('30000/1001') === 29.97 && parseFps(59.94) === 59.94)
 t('fps: junk is unknown', parseFps('0/0') === null && parseFps(undefined) === null && parseFps('abc') === null)
+
+// --- preview clips (v0.9, grid autoplay)
+t('clip window: long video skips the first tenth', JSON.stringify(clipWindow(60)) === '{"start":6,"length":3}')
+t('clip window: never runs past the end', clipWindow(5).start + clipWindow(5).length <= 5 && clipWindow(5).start === 0.5 && clipWindow(3.5).start === 0)
+t('clip window: Live Photo motion plays from the start', JSON.stringify(clipWindow(2.8, true)) === '{"start":0,"length":2.8}')
+t('clip window: unknown duration', JSON.stringify(clipWindow(0)) === '{"start":0,"length":3}')
+t('clip size: 4K landscape to 320 short side, even', JSON.stringify(clipSize(3840, 2160)) === '{"width":568,"height":320}')
+t('clip size: portrait', clipSize(1080, 1920).width === 320 && clipSize(1080, 1920).height % 2 === 0)
+t('clip size: never upscales', JSON.stringify(clipSize(240, 180)) === '{"width":240,"height":180}')
+const ca = buildClipArgs({ input: 'in.mov', output: 'out.mp4', probe: P({ durationSec: 30, v: { codec: 'hevc', width: 3840, height: 2160, rotation: 90, fps: 60 } }), tonemap: 'hable' })
+t('clip: silent, H.264, fast start', has(ca, '-an') && has(ca, '-c:v', 'libx264') && has(ca, '-movflags', '+faststart') && ca.at(-1) === 'out.mp4')
+t('clip: seeks before input, 3 s long', ca.indexOf('-ss') < ca.indexOf('-i') && has(ca, '-ss', '3.00') && has(ca, '-t', `${CLIP.seconds}.00`))
+t('clip: rotated source scaled to its upright size', /scale=320:568/.test(vfOf(ca)), vfOf(ca))
+t('clip: 60 fps dropped to 24', /^fps=24,/.test(vfOf(ca)), vfOf(ca))
+t('clip: SDR has no tone map', !/tonemap/.test(vfOf(ca)))
+const hdrClip = buildClipArgs({ input: 'in.mov', output: 'out.mp4', probe: P({ v: { transfer: 'arib-std-b67', pixFmt: 'yuv420p10le' } }), tonemap: 'hable' })
+t('clip: HLG tone mapped to BT.709', /tonemap=hable/.test(vfOf(hdrClip)) && has(hdrClip, '-color_trc', 'bt709') && /format=yuv420p$/.test(vfOf(hdrClip)))
+t('clip: tone map off when disabled', !/tonemap/.test(vfOf(buildClipArgs({ input: 'i', output: 'o', probe: P({ v: { transfer: 'smpte2084' } }), tonemap: 'disabled' }))))
+t('clip: url input args go before -i', (() => { const x = buildClipArgs({ input: 'http://x', inputArgs: ['-f', 'mov'], output: 'o', probe: P(), tonemap: 'hable' }); return x.indexOf('-f') < x.indexOf('-i') })())
 
 console.log(`\n${pass} passed, ${failN} failed`)
 process.exit(failN ? 1 : 0)

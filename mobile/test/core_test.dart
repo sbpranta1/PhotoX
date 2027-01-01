@@ -13,6 +13,8 @@ import 'package:photox/api/models.g.dart';
 import 'package:photox/app/router.dart';
 import 'package:photox/core/config.dart';
 import 'package:photox/core/session.dart';
+import 'package:photox/core/theme.dart';
+import 'package:material_ui/material_ui.dart' show Brightness, FontWeight, TargetPlatform;
 
 ServerInfo info({String vault = 'unlocked', bool setup = false, bool mfa = false}) => ServerInfo.fromJson({
   'product': 'photox',
@@ -305,6 +307,26 @@ void main() {
       addTearDown(c.dispose);
       await expectLater(c.read(authProvider.notifier).signInWithGoogle(), throwsA(isA<ApiError>()));
       expect(c.read(authProvider).value?.signedIn, isFalse);
+    });
+  });
+
+  group('type', () {
+    test('iPhone uses the system font, Android the bundled Inter', () {
+      final ios = buildTheme(Brightness.light, platform: TargetPlatform.iOS);
+      final android = buildTheme(Brightness.dark, platform: TargetPlatform.android);
+      expect(fontFamilyFor(TargetPlatform.iOS), isNull);
+      expect(ios.textTheme.bodyMedium?.fontFamily, isNot('Inter'));
+      expect(android.textTheme.bodyMedium?.fontFamily, 'Inter');
+    });
+
+    test('titles are big and bold, body text is tracked in', () {
+      final t = buildTheme(Brightness.light, platform: TargetPlatform.android).textTheme;
+      expect(t.headlineMedium?.fontSize, 30);
+      expect(t.headlineMedium?.fontWeight, FontWeight.w700);
+      expect(t.headlineMedium!.letterSpacing!, lessThan(0));
+      expect(t.bodyLarge!.letterSpacing!, lessThanOrEqualTo(0));
+      final ios = buildTheme(Brightness.light, platform: TargetPlatform.iOS).textTheme;
+      expect(ios.bodyLarge!.letterSpacing!, lessThan(t.bodyLarge!.letterSpacing!));
     });
   });
 }

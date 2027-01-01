@@ -19,11 +19,12 @@ import { backfillFaces, clusterUnassigned, detectFacesForAsset, facesReady, prun
 import { downloadModels } from '../media/faces/models'
 import { usingTestEngine } from '../media/faces/engine'
 import { backfillSmart, embedAsset, smartReady } from '../media/smart'
+import { makeClip, videosWithoutClip } from '../media/clip'
 import { downloadSmartModels } from '../media/smart/models'
 import { usingTestSmartEngine } from '../media/smart/engine'
 import { dropStagedArchives, runImport } from '../lib/importer'
 import { cleanupImports } from '../routes/imports'
-import { cleanupOldJobs, enqueue, hasActiveJob, onJobFailed, registerJob } from './queue'
+import { cleanupOldJobs, enqueue, enqueueMany, hasActiveJob, onJobFailed, registerJob } from './queue'
 import { runBackup } from './backup'
 
 /**
@@ -67,11 +68,14 @@ export async function mergeDuplicateFiles(owners: string[] | null, progress: (p:
       }
       if (!keep) continue
       const others = same.filter((a) => a.originalPath !== keep!.originalPath)
+      // The clip is the same few seconds whichever copy made it: keep any one that exists. A failed
+      // attempt ('') is not carried over, so the merged rows get another try.
+      const clipPath = keep.clipPath || others.find((a) => a.clipPath)?.clipPath || null
       await db.update(schema.assets).set({
         originalPath: keep.originalPath, thumbPath: keep.thumbPath, previewPath: keep.previewPath,
-        encodedVideoPath: keep.encodedVideoPath, updatedAt: new Date(),
-      }).where(inArray(schema.assets.id, others.map((a) => a.id)))
-      freedBytes += await releaseFiles(locId, others.flatMap((a) => [a.originalPath, a.thumbPath, a.previewPath, a.encodedVideoPath]))
+        encodedVideoPath: keep.encodedVideoPath, clipPath, updatedAt: new Date(),
+      }).where(inArray(schema.assets.id, [keep.id, ...others.map((a) => a.id)]))
+      freedBytes += await releaseFiles(locId, others.flatMap((a) => [a.originalPath, a.thumbPath, a.previewPath, a.encodedVideoPath, a.clipPath !== clipPath ? a.clipPath : null]))
       merged += others.length
     }
     done++
@@ -85,6 +89,9 @@ export function registerHandlers() {
   registerJob('asset.process', async ({ assetId }) => {
     await processAsset(assetId)
     await autoSaveToPartner(assetId)
+    // Videos get a few silent seconds that autoplay in the grid. Cheap, in its own one-worker lane.
+    const [a] = await db.select({ type: schema.assets.type, clipPath: schema.assets.clipPath }).from(schema.assets).where(eq(schema.assets.id, assetId))
+    if (a?.type === 'video' && a.clipPath === null) await enqueue('video.clip', { assetId }, { priority: -2, maxAttempts: 2 })
     // Videos are not converted here: that happens while someone watches, only when needed (media/stream.ts).
     // People (opt-in): looking for faces comes last and lowest, after the photo is already usable.
     if (await facesReady()) await enqueue('faces.detect', { assetId }, { priority: -5, maxAttempts: 2 })
@@ -93,6 +100,16 @@ export function registerHandlers() {
   })
   onJobFailed('asset.process', async ({ assetId }) => markFailed(assetId))
   registerJob('asset.hash', async ({ assetId }) => hashAsset(assetId))
+  registerJob('video.clip', async ({ assetId, force }, { job }) => {
+    const final = job.attempts >= job.maxAttempts
+    if ((await makeClip(assetId, !!force, final)) === 'failed' && !final) throw new Error(`Preview clip for ${assetId} failed, trying again`)
+  })
+  // Libraries from before v0.9: queue a clip for every video, newest first, below new uploads.
+  registerJob('clips.backfill', async (_p, { progress }) => {
+    const list = await videosWithoutClip()
+    await enqueueMany('video.clip', list.map((r) => ({ assetId: r.id })), { priority: -4, maxAttempts: 2 })
+    await progress({ queued: list.length, finished: true })
+  })
   // Older versions converted every video after upload. Jobs of that kind still in the queue finish at once.
   registerJob('video.transcode', async () => {})
 

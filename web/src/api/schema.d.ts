@@ -3008,6 +3008,87 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/assets/{id}/clip": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Preview clip: about 3 silent seconds, small H.264 MP4, for autoplay in the grid (videos and Live Photo motion halves) */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description MP4 */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "video/mp4": string;
+                    };
+                };
+                /** @description Partial content */
+                206: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Bad request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Not signed in */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/assets/{id}/original": {
         parameters: {
             query?: never;
@@ -14380,6 +14461,8 @@ export interface components {
              * @description Live Photo: the id of the motion half; play it with /assets/{livePhotoVideoId}/video
              */
             livePhotoVideoId: string | null;
+            /** @description A preview clip for autoplay exists (/assets/{id}/clip). Missing from servers before v0.9. */
+            hasClip?: boolean;
         };
         UpdateAssetRequest: {
             isFavorite?: boolean;
@@ -14487,6 +14570,8 @@ export interface components {
             livePhotoVideoId?: string | null;
             /** @description Set when the photo has edits; add it to the thumbnail URL to refresh caches */
             editedAt?: string | null;
+            /** @description Video: a preview clip for autoplay exists (/assets/{id}/clip). Live Photos: the motion half has one, ask for /assets/{livePhotoVideoId}/clip. */
+            hasClip?: boolean;
         };
         Album: {
             /** Format: uuid */

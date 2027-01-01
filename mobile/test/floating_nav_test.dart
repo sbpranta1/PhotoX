@@ -4,53 +4,77 @@ import 'package:photox/widgets/floating_nav.dart';
 
 const _items = [
   FloatingNavItem(label: 'Photos', icon: Icons.photo_outlined, selectedIcon: Icons.photo_rounded),
-  FloatingNavItem(label: 'Search', icon: Icons.search_rounded, selectedIcon: Icons.manage_search_rounded),
-  FloatingNavItem(label: 'Albums', icon: Icons.photo_album_outlined, selectedIcon: Icons.photo_album_rounded),
+  FloatingNavItem(label: 'Collections', icon: Icons.photo_library_outlined, selectedIcon: Icons.photo_library_rounded),
+  FloatingNavItem(label: 'Create', icon: Icons.auto_awesome_outlined, selectedIcon: Icons.auto_awesome_rounded),
 ];
 
-Widget _host(int selected, ValueChanged<int> onSelected, {MediaQueryData Function(MediaQueryData)? media}) => MaterialApp(
+Widget _host(int selected, ValueChanged<int> onSelected, {VoidCallback? onSearch, MediaQueryData Function(MediaQueryData)? media}) => MaterialApp(
   // Adjusts the real test window instead of replacing it, so the bar still gets a size.
   builder: media == null ? null : (context, child) => MediaQuery(data: media(MediaQuery.of(context)), child: child!),
   home: Scaffold(
     extendBody: true,
     body: const SizedBox.expand(),
-    bottomNavigationBar: FloatingNavBar(items: _items, selectedIndex: selected, onSelected: onSelected),
+    bottomNavigationBar: FloatingNavBar(items: _items, selectedIndex: selected, onSelected: onSelected, onSearch: onSearch),
   ),
 );
 
 void main() {
-  testWidgets('shows every tab, the selected one filled', (tester) async {
+  testWidgets('labels every tab; only the selected one carries its icon', (tester) async {
     await tester.pumpWidget(_host(1, (_) {}));
     for (final i in _items) {
       expect(find.text(i.label), findsOneWidget);
     }
-    expect(find.byIcon(Icons.manage_search_rounded), findsOneWidget);
-    expect(find.byIcon(Icons.photo_outlined), findsOneWidget);
+    expect(find.byIcon(Icons.photo_library_rounded), findsOneWidget);
+    expect(find.byIcon(Icons.photo_rounded), findsNothing);
+    expect(find.byIcon(Icons.auto_awesome_rounded), findsNothing);
   });
 
   testWidgets('tapping a tab reports its index', (tester) async {
     int? tapped;
     await tester.pumpWidget(_host(0, (i) => tapped = i));
-    await tester.tap(find.text('Albums'));
+    await tester.tap(find.text('Create'));
     expect(tapped, 2);
   });
 
-  testWidgets('a doubled system text size still fits the pill', (tester) async {
-    await tester.pumpWidget(_host(0, (_) {}, media: (m) => m.copyWith(textScaler: const TextScaler.linear(2))));
-    expect(tester.takeException(), isNull);
-    expect(find.text('Albums'), findsOneWidget);
-    // Clamped, so the label stays inside the 68 px bar instead of overflowing it.
-    final label = tester.getRect(find.text('Albums'));
-    expect(label.height, lessThan(FloatingNavBar.height / 2));
-    expect(tester.getRect(find.byType(FloatingNavBar)).bottom, greaterThanOrEqualTo(label.bottom));
+  testWidgets('the round search button sits beside the pill', (tester) async {
+    var searched = 0;
+    await tester.pumpWidget(_host(0, (_) {}, onSearch: () => searched++));
+    await tester.tap(find.byIcon(Icons.search_rounded));
+    expect(searched, 1);
+    final pill = tester.getRect(find.text('Create'));
+    expect(tester.getRect(find.byIcon(Icons.search_rounded)).left, greaterThan(pill.right));
   });
+
+  testWidgets('no search button unless asked for', (tester) async {
+    await tester.pumpWidget(_host(0, (_) {}));
+    expect(find.byIcon(Icons.search_rounded), findsNothing);
+  });
+
+  for (final width in [320.0, 412.0]) {
+    testWidgets('a doubled system text size still fits on a ${width.toInt()} dp phone', (tester) async {
+      tester.view.physicalSize = Size(width * 3, 900 * 3);
+      tester.view.devicePixelRatio = 3;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(_host(1, (_) {}, onSearch: () {}, media: (m) => m.copyWith(textScaler: const TextScaler.linear(2))));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      final bar = tester.getRect(find.byType(FloatingNavBar));
+      for (final i in _items) {
+        final r = tester.getRect(find.text(i.label));
+        expect(r.left, greaterThanOrEqualTo(0));
+        expect(r.right, lessThanOrEqualTo(width));
+        expect(bar.bottom, greaterThanOrEqualTo(r.bottom));
+      }
+      expect(tester.getRect(find.byIcon(Icons.search_rounded)).right, lessThanOrEqualTo(width));
+    });
+  }
 
   testWidgets('reduced motion turns the tab animations off', (tester) async {
     await tester.pumpWidget(_host(0, (_) {}, media: (m) => m.copyWith(disableAnimations: true)));
-    final scale = tester.widgetList<AnimatedScale>(find.byType(AnimatedScale));
-    expect(scale, isNotEmpty);
-    expect(scale.every((w) => w.duration == Duration.zero), isTrue);
-    expect(tester.widget<AnimatedPositioned>(find.byType(AnimatedPositioned)).duration, Duration.zero);
+    final boxes = tester.widgetList<AnimatedContainer>(find.byType(AnimatedContainer));
+    expect(boxes, hasLength(_items.length));
+    expect(boxes.every((w) => w.duration == Duration.zero), isTrue);
+    expect(tester.widgetList<AnimatedSize>(find.byType(AnimatedSize)).every((w) => w.duration == Duration.zero), isTrue);
   });
 
   testWidgets('reserves at least its own height at the bottom', (tester) async {

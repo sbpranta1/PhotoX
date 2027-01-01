@@ -759,6 +759,22 @@ How it works: [CLIP ViT-B/32](https://github.com/openai/CLIP) (OpenAI, MIT; the 
 
 What is kept: the numbers only, encrypted at rest with the vault. Photos in the **Locked folder are never indexed** (locking a photo deletes its vector), and nobody finds another account's photos by content, apart from a Duo partner's shared timeline.
 
+**Creations (the Create tab in the phone app)**: on by default; everything is made on this server and saved as a new item in the person's own library.
+
+| Setting | What it does |
+|---|---|
+| Let people make creations | Off hides collages, highlight videos, animations, cinematic photos and remixes in the app. Albums still work, and creations already made stay |
+| AI creations | Off by default. Adds **cinematic photos** and the **Ink**, **Anime** and **Dreamy** remix styles. Switching it on downloads four small models once (about 49 MB in total), checked against their SHA-256. **Download the AI models again** appears if a download failed |
+
+What each one is:
+- **Collage**: 2 to 9 photos in one square picture (2400 px), from a choice of layouts per count, on white or black. Each photo is cropped around what matters most in it.
+- **Highlight video**: up to 30 of the best shots of a person, a place, a Smart search subject or last month (or 3 to 50 photos you pick), with slow Ken Burns zooms, crossfades, a title card and music that is generated on the server (Calm, Upbeat or none). 1080p H.264, about 20 s to make for 6 photos on a Ryzen 5; it uses the GPU encoder when video conversion does.
+- **Animation**: a burst (3 to 20 shots taken seconds apart) becomes a short forward-and-back loop.
+- **Cinematic photo**: a depth model separates near from far, and a slow camera push gives the still a 3D feel (about 18 s).
+- **Remix**: Pencil sketch and Watercolor are classic image filters and need no models; Ink, Anime and Dreamy run a small style model (3 to 6 s).
+
+The models, all Apache-2.0 and run through ONNX Runtime on the CPU: [Depth Anything V2 Small](https://huggingface.co/onnx-community/depth-anything-v2-small) (cinematic), [AnimeGANv2 Hayao](https://huggingface.co/vumichien/AnimeGANv2_Hayao) and [Shinkai](https://huggingface.co/vumichien/AnimeGANv2_Shinkai) (Anime, Dreamy) and [AnimeGANv3 Portrait Sketch](https://huggingface.co/vumichien/AnimeGANv3_PortraitSketch) (Ink). On a server with no outbound access, copy the four files into `data/models/create/` by hand. There is no Stable Diffusion-style generation: nothing is invented, only redrawn. One creation is made at a time, and each person can have at most four waiting.
+
 **Duplicate detection**: **Fingerprint photos that are missing one** for photos uploaded before the duplicate finder existed. With Smart search on, the Duplicates page also uses its vectors, so it finds cropped, filtered or brightened copies and burst shots that the fingerprint alone misses.
 
 **Allow Duo (partner sharing)**: on by default. Off hides the Duo page and stops partner photos from showing in anyone's timeline. Existing pairs are kept, so turning it back on restores them; nothing is deleted either way.
@@ -804,6 +820,7 @@ Who did what and when: sign-ins, failed logins, two-step verification changes, i
 - **Duplicates**: near-identical shots, resized copies and re-saved JPEGs (with Smart search on, also cropped or edited copies and bursts), with the best copy (largest resolution, then file size) pre-selected to keep.
 - **Sharing with family**: open an album, **Share**, pick people and give them **Can view** or **Can add photos**. It appears under their Albums as "Shared with me".
 - **Public links**: select photos or open an album, **Share by link**. Options: password, expiry, allow downloads, show location and camera details. Manage and revoke links on the **Sharing** page. Anyone with a link can see those photos, so use an expiry and password for anything private.
+- **Create** (phone app, Create tab): an album, a **collage**, a **highlight video** (pick a person, place, subject or last month, or the photos; then a title and the music), an **animation** from a burst, a **cinematic photo** or a **remix** of one photo (Pencil sketch, Watercolor, Ink, Anime, Dreamy). Your server makes it while you wait, or while you do something else (close the progress screen and it still lands in Photos), and the result opens in the viewer. Cinematic photos and the AI remix styles need **AI creations** switched on (Admin > Maps, people & sharing).
 - **Settings** (every user): profile, password, two-step verification with recovery codes, link Google, active sessions (sign out other devices), API keys (for scripts and the future app), light/dark theme.
 
 ---
@@ -823,7 +840,8 @@ cd web && bun install && bun run dev                  # UI on :5173, proxies /ap
 | Encryption unit tests (75 checks: file format roundtrip and ranges, tampering, truncation, resumable staging and resent chunks, lock/unlock, file type detection). Uses its own temporary folder | `cd server && bun scripts/unit-crypto.ts` |
 | Encrypted database volume (28 checks, with a fake host helper and a temporary database: nothing opens before unlock, helper errors, lock closes the disk, same key from passphrase and recovery key) | `cd server && bun scripts/disk-test.ts` |
 | Trusted proxy (4 checks: only cloudflared may set the visitor IP) | `cd server && bun scripts/proxy-test.ts` |
-| All of the four above | `cd server && bun run test:unit` |
+| All of the four above, plus the memories, faces, Smart search and creations unit tests (the creations one renders real collages and short movies, so it needs `ffmpeg` on the PATH) | `cd server && bun run test:unit` |
+| Run without the ML models | `PHOTOX_FACE_ENGINE=fake`, `PHOTOX_SMART_ENGINE=fake` and `PHOTOX_CREATE_ENGINE=fake` swap faces, Smart search and AI creations for small test engines (the smoke test uses all three) |
 | API smoke test (201 checks, needs a fresh DB) | delete `server/data`, start the server with `PHOTOX_DEV_PASSPHRASE='dev passphrase 123' PORT=8787`, then `cd server && bun run smoke` |
 | Security test (52 checks: spoofed uploads, virus scan with a fake ClamAV, resumable uploads, on-disk encryption, tampering, lock/unlock) | delete `server/data`, start with `CLAMAV_HOST=127.0.0.1 CLAMAV_PORT=3399 PHOTOX_DEV_PASSPHRASE='dev passphrase 123' PORT=8787`, then `cd server && bun scripts/security.ts` |
 | Regenerate OpenAPI spec + web client types | `cd server && bun run openapi` then `cd web && bun run api` |
@@ -842,4 +860,5 @@ The OpenAPI spec in `openapi/openapi.json` is the contract for the Flutter app: 
 - **Phase 5:** Flutter app with automatic camera-roll backup on Android/iOS and folder sync on Windows. Duo works from the app too, since both phones back up into their own accounts.
 - **v0.7:** People (face grouping, opt-in and fully local), memories, photo editor v2, passkeys and app lock.
 - **v0.8:** Smart search (find photos by what is in them, opt-in and fully local) and smarter duplicates.
+- **v0.10:** the Create tab: collages, highlight videos with music, animations, cinematic photos and remixes, all made on the server.
 - **Later, maybe:** reading text inside photos (OCR, for receipts and documents), and "people highlights" memories.

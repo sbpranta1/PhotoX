@@ -26,6 +26,9 @@ import { dropStagedArchives, runImport } from '../lib/importer'
 import { cleanupImports } from '../routes/imports'
 import { cleanupOldJobs, enqueue, enqueueMany, hasActiveJob, onJobFailed, registerJob } from './queue'
 import { runBackup } from './backup'
+import { runCreation, type CreatePayload } from '../media/create'
+import { usingTestCreateEngine } from '../media/create/engine'
+import { downloadCreateModels } from '../media/create/models'
 
 /**
  * Remove asset rows. Their files go too, unless another row (a Duo partner, another upload of the same
@@ -144,6 +147,12 @@ export function registerHandlers() {
   })
   registerJob('smart.embed', async ({ assetId }) => { await embedAsset(assetId) })
   registerJob('smart.backfill', async (_p, { progress }) => { await backfillSmart(progress) })
+
+  // Create tab: one creation at a time, saved into the owner's library (media/create/index.ts).
+  registerJob('create.render', async (payload, { progress }) => { await runCreation(payload as CreatePayload, progress) })
+  registerJob('create.model.download', async (_p, { progress }) => {
+    if (!usingTestCreateEngine()) await downloadCreateModels(progress)
+  })
 
   registerJob('trash.purge', async () => {
     const { library } = await getSettings()

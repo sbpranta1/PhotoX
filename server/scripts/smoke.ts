@@ -1,6 +1,6 @@
 // End-to-end smoke test against a running server. Usage: BASE=http://127.0.0.1:8787 bun scripts/smoke.ts
-// Start that server with PHOTOX_FACE_ENGINE=fake and PHOTOX_SMART_ENGINE=fake, or the People (face grouping)
-// and Smart search checks are skipped
+// Start that server with PHOTOX_FACE_ENGINE=fake, PHOTOX_SMART_ENGINE=fake and PHOTOX_CREATE_ENGINE=fake, or the
+// People (face grouping), Smart search and AI creation checks are skipped
 // (they would otherwise need a 39 MB model download).
 // Uses a fresh (empty) database: it performs first-run setup.
 import sharp from 'sharp'
@@ -1229,6 +1229,86 @@ if (smartOff.engine !== 'test') {
   check('Smart search can be switched off again', smartBackOff.status === 200 && smartBackOff.data.smart?.enabled === false, smartBackOff.data)
   check('and search goes back to words only', (await call('GET', '/search?q=red', { token: T })).data.smart === false)
   check('as does the Duplicates page', (await call('GET', '/duplicates', { token: T })).data.smart === false)
+}
+
+console.log('Phase: Create (collages, movies, animations, cinematic photos, remixes)')
+{
+  // With PHOTOX_CREATE_ENGINE=fake the depth and style models are stand-ins, so AI creations run without a download.
+  const shot = (i: number) => sharp({ create: { width: 800 + i * 4, height: 600, channels: 3, background: { r: 40 + i * 30, g: 200 - i * 20, b: 90 + i * 10 } } })
+    .composite([{ input: Buffer.from(`<svg width="200" height="200"><circle cx="100" cy="100" r="${60 + i * 5}" fill="#fff"/></svg>`), left: 300, top: 200 }])
+    .jpeg({ quality: 90 }).withExif({ IFD2: { DateTimeOriginal: `2026:06:0${1 + (i % 5)} 10:00:0${i}` } }).toBuffer()
+  const ids: string[] = []
+  for (let i = 0; i < 4; i++) {
+    const r = await call('POST', '/assets', { token: T, body: await shot(i), headers: jpgH(`create-${i}.jpg`) })
+    await waitReady(r.data.id, T)
+    ids.push(r.data.id)
+  }
+  const opts = await call('GET', '/create/options', { token: T })
+  check('Create options: layouts for 2 to 9 photos, five styles, moods', opts.status === 200 && opts.data.enabled === true
+    && [2, 3, 4, 5, 6, 7, 8, 9].every((n) => opts.data.templates.some((t: any) => t.count === n)) && opts.data.styles.length === 5 && opts.data.moods.length === 3, opts.data)
+  check('AI styles are unavailable until an admin switches AI creations on', opts.data.ai.enabled === false
+    && opts.data.styles.filter((s: any) => s.ai).every((s: any) => !s.available) && opts.data.styles.filter((s: any) => !s.ai).every((s: any) => s.available), opts.data.styles)
+  const sugg = await call('GET', '/create/suggestions', { token: T })
+  check('suggestions respond', sugg.status === 200 && Array.isArray(sugg.data.topics) && Array.isArray(sugg.data.bursts), sugg.data)
+
+  const waitJob = async (id: number, token = T) => {
+    let j: any
+    for (let i = 0; i < 480; i++) {
+      j = (await call('GET', `/create/jobs/${id}`, { token })).data
+      if (j?.status === 'done' || j?.status === 'failed') break
+      await Bun.sleep(250)
+    }
+    return j
+  }
+  const made = async (name: string, job: { status: number; data: any }, type: 'image' | 'video', mime: RegExp) => {
+    check(`${name} is queued`, job.status === 202 && typeof job.data.jobId === 'number', job.data)
+    if (job.status !== 202) return null
+    const j = await waitJob(job.data.jobId)
+    check(`${name} is made`, j.status === 'done' && j.fraction === 1 && typeof j.resultAssetId === 'string', j)
+    if (!j.resultAssetId) return null
+    const a = await waitReady(j.resultAssetId, T)
+    check(`${name} is a new ${type} in the library`, a.status === 'ready' && a.type === type && mime.test(a.mimeType) && a.owned === true, a)
+    return a
+  }
+
+  const col = await made('a collage', await call('POST', '/create/collage', { token: T, json: { assetIds: ids.slice(0, 3), templateId: '3-2', tzOffsetMin: 60 } }), 'image', /jpeg/)
+  check('the collage is square, named after when it was made', col && col.width === 2400 && col.height === 2400 && /^Collage_\d{8}_\d{6}\.jpg$/.test(col.originalFilename), col)
+  const pencil = await made('a Pencil remix', await call('POST', '/create/remix', { token: T, json: { assetId: ids[0], style: 'pencil' } }), 'image', /jpeg/)
+  check('the remix is a copy; the original is unchanged', pencil && pencil.id !== ids[0] && /^Remix_Pencilsketch_/.test(pencil.originalFilename)
+    && (await call('GET', `/assets/${ids[0]}`, { token: T })).data.edits == null, pencil?.originalFilename)
+
+  check('a collage needs at least 2 photos', (await call('POST', '/create/collage', { token: T, json: { assetIds: [ids[0]] } })).status === 400)
+  check('an unknown style is refused', (await call('POST', '/create/remix', { token: T, json: { assetId: ids[0], style: 'oil' } })).status === 400)
+  check("someone else's photos cannot go into your creation", (await call('POST', '/create/collage', { token: U, json: { assetIds: ids.slice(0, 2) } })).status === 404)
+  check('AI styles are refused while AI creations are off', (await call('POST', '/create/remix', { token: T, json: { assetId: ids[0], style: 'anime' } })).status === 409)
+  check('cinematic photos too', (await call('POST', '/create/cinematic', { token: T, json: { assetId: ids[0] } })).status === 409)
+  const movieNone = await call('POST', '/create/movie', { token: T, json: {} })
+  check('a movie needs photos or a topic', movieNone.status === 400, movieNone.data)
+
+  const hasFfmpeg = (await call('GET', '/admin/transcode/hardware', { token: T })).data?.ffmpeg?.found === true
+  if (!hasFfmpeg) console.log('  SKIP movies, animations and cinematic photos: the server has no ffmpeg')
+  else {
+    const mv = await made('a movie with music', await call('POST', '/create/movie', { token: T, json: { assetIds: ids, title: 'Smoke test', mood: 'calm' } }), 'video', /mp4/)
+    check('the movie is as long as its slides', mv && mv.durationMs > 10_000 && mv.durationMs < 14_000 && mv.width === 1920, mv && { d: mv.durationMs, w: mv.width })
+    await made('an animation', await call('POST', '/create/animation', { token: T, json: { assetIds: ids.slice(0, 3) } }), 'video', /mp4/)
+    const st = (await call('GET', '/admin/create', { token: T })).data
+    if (st.engine !== 'test') console.log(`  SKIP cinematic photos and AI styles: the server is running the ${st.engine} engine. Start it with PHOTOX_CREATE_ENGINE=fake.`)
+    else {
+      const on = await call('PATCH', '/admin/settings', { token: T, json: { create: { ai: true } } })
+      check('an admin can switch AI creations on', on.status === 200 && on.data.create?.ai === true, on.data.create)
+      const st2 = (await call('GET', '/admin/create', { token: T })).data
+      check('the AI models are listed with their licences', st2.ready === true && st2.models.length === 4 && st2.models.every((m: any) => m.licence === 'Apache-2.0'), st2)
+      await made('a cinematic photo', await call('POST', '/create/cinematic', { token: T, json: { assetId: ids[1] } }), 'video', /mp4/)
+      await made('an Anime remix', await call('POST', '/create/remix', { token: T, json: { assetId: ids[2], style: 'anime' } }), 'image', /jpeg/)
+      await call('PATCH', '/admin/settings', { token: T, json: { create: { ai: false } } })
+    }
+  }
+  check('only an admin can see the creations status', (await call('GET', '/admin/create', { token: U })).status === 403)
+  check("you cannot follow someone else's creation", (await call('GET', '/create/jobs/1', { token: U })).status === 404)
+  const off = await call('PATCH', '/admin/settings', { token: T, json: { create: { enabled: false } } })
+  check('an admin can switch the Create tab off', off.status === 200 && off.data.create?.enabled === false)
+  check('after which nothing can be made', (await call('POST', '/create/collage', { token: T, json: { assetIds: ids.slice(0, 2) } })).status === 403)
+  await call('PATCH', '/admin/settings', { token: T, json: { create: { enabled: true } } })
 }
 
 console.log(`\n${pass} passed, ${failed} failed`)

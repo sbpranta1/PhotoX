@@ -1489,6 +1489,95 @@ class PhotoxApi {
     return LegalInfo.fromJson(r.data as Map<String, dynamic>);
   }
 
+  /// What can be made here: layouts, styles, music
+  ///
+  /// `GET /api/create/options`
+  Future<CreateOptions> getCreateOptions({CancelToken? cancelToken}) async {
+    final r = await _dio.request<Object?>('/api/create/options',
+        options: Options(method: 'GET'),
+        cancelToken: cancelToken);
+    return CreateOptions.fromJson(r.data as Map<String, dynamic>);
+  }
+
+  /// Movie ideas and bursts that would make an animation
+  ///
+  /// Topics come from named people, places, things Smart search can find (when it is on) and the last month.
+  ///
+  /// `GET /api/create/suggestions`
+  Future<CreateSuggestions> getCreateSuggestions({CancelToken? cancelToken}) async {
+    final r = await _dio.request<Object?>('/api/create/suggestions',
+        options: Options(method: 'GET'),
+        cancelToken: cancelToken);
+    return CreateSuggestions.fromJson(r.data as Map<String, dynamic>);
+  }
+
+  /// Make a collage of 2 to 9 photos
+  ///
+  /// `POST /api/create/collage`
+  Future<CreateJobStarted> postCreateCollage({required PostCreateCollageBody body, CancelToken? cancelToken}) async {
+    final r = await _dio.request<Object?>('/api/create/collage',
+        options: Options(method: 'POST'),
+        data: body.toJson(),
+        cancelToken: cancelToken);
+    return CreateJobStarted.fromJson(r.data as Map<String, dynamic>);
+  }
+
+  /// Make a movie with music from chosen photos or a suggested topic
+  ///
+  /// Send assetIds (3 to 50, in order) or a topic from /create/suggestions; for a topic the best shots are picked for you.
+  ///
+  /// `POST /api/create/movie`
+  Future<CreateJobStarted> postCreateMovie({required PostCreateMovieBody body, CancelToken? cancelToken}) async {
+    final r = await _dio.request<Object?>('/api/create/movie',
+        options: Options(method: 'POST'),
+        data: body.toJson(),
+        cancelToken: cancelToken);
+    return CreateJobStarted.fromJson(r.data as Map<String, dynamic>);
+  }
+
+  /// Turn a burst of 3 to 20 shots into a looping animation
+  ///
+  /// `POST /api/create/animation`
+  Future<CreateJobStarted> postCreateAnimation({required PostCreateAnimationBody body, CancelToken? cancelToken}) async {
+    final r = await _dio.request<Object?>('/api/create/animation',
+        options: Options(method: 'POST'),
+        data: body.toJson(),
+        cancelToken: cancelToken);
+    return CreateJobStarted.fromJson(r.data as Map<String, dynamic>);
+  }
+
+  /// Make a cinematic photo: a slow 3D camera move through one photo
+  ///
+  /// `POST /api/create/cinematic`
+  Future<CreateJobStarted> postCreateCinematic({required PostCreateCinematicBody body, CancelToken? cancelToken}) async {
+    final r = await _dio.request<Object?>('/api/create/cinematic',
+        options: Options(method: 'POST'),
+        data: body.toJson(),
+        cancelToken: cancelToken);
+    return CreateJobStarted.fromJson(r.data as Map<String, dynamic>);
+  }
+
+  /// Redraw a photo in a style (saved as a copy)
+  ///
+  /// `POST /api/create/remix`
+  Future<CreateJobStarted> postCreateRemix({required PostCreateRemixBody body, CancelToken? cancelToken}) async {
+    final r = await _dio.request<Object?>('/api/create/remix',
+        options: Options(method: 'POST'),
+        data: body.toJson(),
+        cancelToken: cancelToken);
+    return CreateJobStarted.fromJson(r.data as Map<String, dynamic>);
+  }
+
+  /// How a creation is coming along
+  ///
+  /// `GET /api/create/jobs/{id}`
+  Future<CreateJob> getCreateJobsById(String id, {CancelToken? cancelToken}) async {
+    final r = await _dio.request<Object?>('/api/create/jobs/${Uri.encodeComponent(id)}',
+        options: Options(method: 'GET'),
+        cancelToken: cancelToken);
+    return CreateJob.fromJson(r.data as Map<String, dynamic>);
+  }
+
   /// All users with storage usage
   ///
   /// `GET /api/admin/users`
@@ -1946,5 +2035,25 @@ class PhotoxApi {
         data: body.toJson(),
         cancelToken: cancelToken);
     return Ok.fromJson(r.data as Map<String, dynamic>);
+  }
+
+  /// Creations status: AI model files and how many creations are waiting
+  ///
+  /// `GET /api/admin/create`
+  Future<CreateStatus> getAdminCreate({CancelToken? cancelToken}) async {
+    final r = await _dio.request<Object?>('/api/admin/create',
+        options: Options(method: 'GET'),
+        cancelToken: cancelToken);
+    return CreateStatus.fromJson(r.data as Map<String, dynamic>);
+  }
+
+  /// Fetch the AI creation models again (after a failed download)
+  ///
+  /// `POST /api/admin/create/download`
+  Future<LivePhotoBackfill> postAdminCreateDownload({CancelToken? cancelToken}) async {
+    final r = await _dio.request<Object?>('/api/admin/create/download',
+        options: Options(method: 'POST'),
+        cancelToken: cancelToken);
+    return LivePhotoBackfill.fromJson(r.data as Map<String, dynamic>);
   }
 }

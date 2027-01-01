@@ -78,6 +78,7 @@ export type Settings = {
   geocoding: { enabled: boolean; dataset: 'cities500' | 'cities1000' | 'cities5000' | 'cities15000' }
   faces: FaceSettings
   smart: SmartSettings
+  create: CreateSettings
   /** duoEnabled: let two people pair their libraries (see lib/duo.ts). */
   sharing: { publicLinksEnabled: boolean; maxLinkDays: number | null; duoEnabled: boolean }
   security: SecuritySettings
@@ -104,6 +105,17 @@ export type FaceSettings = {
 export type SmartSettings = {
   enabled: boolean
   gpu: boolean
+}
+
+/**
+ * The Create tab: collages, movies, animations, cinematic photos and remixes, all rendered on this server.
+ * enabled: show the Create tab at all. ai: the two features that need models (cinematic photos need a depth
+ * model, three of the remix styles need style models; about 50 MB together, downloaded once on enable,
+ * see media/create/models.ts). Collages, movies, animations and the Pencil/Watercolor remixes need no model.
+ */
+export type CreateSettings = {
+  enabled: boolean
+  ai: boolean
 }
 
 export type ImportSettings = {
@@ -160,6 +172,7 @@ export const defaultSettings: Settings = {
   geocoding: { enabled: true, dataset: 'cities1000' },
   faces: { enabled: false },
   smart: { enabled: false, gpu: false },
+  create: { enabled: true, ai: false },
   sharing: { publicLinksEnabled: true, maxLinkDays: null, duoEnabled: true },
   // Scanning is on (warn) by default whenever a ClamAV scanner is configured, as in docker-compose.yml.
   security: { virusScan: process.env.CLAMAV_HOST?.trim() ? 'warn' : 'off', scanMaxMB: 2000, maxImageMegapixels: 250 },

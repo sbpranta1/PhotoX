@@ -5,6 +5,26 @@ All notable changes to PhotoX. The format follows [Keep a Changelog](https://kee
 When updating, read the **Upgrade notes** of every version you skip.
 
 ## [Unreleased]
+The Create tab comes alive: collages, highlight videos, animations, cinematic photos and remixes, all made on your own server.
+
+### Added
+- **Collage**: pick 2 to 9 photos, choose a layout (the preview shows exactly what will be saved; tap two photos to swap them) and a white or black background. Saved as a 2400 px JPEG, each photo cropped around what matters most in it.
+- **Highlight video**: suggestions for the people, places and Smart search subjects with the most photos, and last month (the server picks up to 30 of the best shots), or 3 to 50 photos you choose. Then a title and the music: Calm, Upbeat or none. Ken Burns zooms, crossfades, a title card and music generated on the server; 1080p H.264 with the GPU encoder when video conversion uses one.
+- **Animation**: bursts (3 to 20 shots taken seconds apart) are suggested; each becomes a short forward-and-back loop.
+- **Cinematic photo**: a depth model gives one still a slow 3D camera push.
+- **Remix**: Pencil sketch and Watercolor (classic filters, always available), Ink, Anime and Dreamy (small AnimeGAN style models).
+- **Progress screen**: every creation shows what the server is doing and how far along it is, then opens the result in the viewer. Closing it doesn't stop anything; the creation lands in Photos anyway. A failure shows the reason and **Try again**.
+- **Photo picker limits**: the pick grid knows how many photos a creation needs (and at most how many), leaves videos out, and with a single pick a tap swaps the photo.
+- API: `GET /api/create/options`, `GET /api/create/suggestions`, `POST /api/create/collage|movie|animation|cinematic|remix` (202 with a job id), `GET /api/create/jobs/{id}`; admin `GET /api/admin/create` and `POST /api/admin/create/download`. Creations run on a new one-worker `create` job lane, and each person can have at most four waiting (429 after that).
+- Admin > Maps, people & sharing: a **Creations** card with **Let people make creations** (on by default) and **AI creations** (off by default; switching it on downloads the four models, about 49 MB, all Apache-2.0 and checksum-verified).
+- `PHOTOX_CREATE_ENGINE=fake` swaps the AI models for a tiny test engine (used by the smoke test).
+
+### Changed
+- The Create tab's tiles are all live now (the "Soon" badges are gone); **Memory** is replaced by **Remix**. A tile that can't be used on this server says **Off** (or **Getting ready** while models download).
+- The server image now includes the DejaVu fonts, for movie title cards.
+
+### Upgrade notes
+- Nothing to do. AI creations stay off until an admin switches them on; on a server with no outbound access, copy the four model files into `data/models/create/` by hand (names, sizes and sources are listed on the Creations card).
 
 ## [0.9.0] - 2026-12-31
 The phone app grows up: automatic backup of the camera roll, a Google Photos-style look (floating glass navigation, a tighter grid with big highlight tiles, SF Pro on iPhone) and video tiles that play a few silent seconds as you scroll.
@@ -17,11 +37,15 @@ The phone app grows up: automatic backup of the camera roll, a Google Photos-sty
 ### Changed
 - **New navigation in the phone app**: a floating frosted pill with Photos, Collections and Create, and a separate round search button. **Collections** holds Favorites, Places, Shared links, Archive, Locked folder, Trash, People and albums; **Create** starts a new album (collage, highlight video, animation and more are marked "coming soon").
 - **Grid**: 2 px gaps, 4 columns by default (scales with screen width), square tiles with 2x2 highlight tiles for videos and favorites, a month pill on the fast-scroll handle, and taller memory cards with big titles that scroll edge to edge.
-- **Photos top, Google style**: no title bar any more. Photos run under the status bar with frosted controls floating over them: your avatar and backup status on the left, the month you are looking at in the middle, and a ••• grid menu on the right. **Tap the month** (or a month title in the grid) to select every photo of that month; tap again to unselect. Tapping the Photos tab again scrolls to the top.
+- **Photos top, Google style**: no title bar any more. Photos run under the status bar with just two frosted controls floating over them, as in Google Photos: the month you are looking at, centred, and a ••• menu on the right that holds your account, backup status and the grid options. **Tap the month** (or a month title in the grid) to select every photo of that month; tap again to unselect. Tapping the Photos tab again scrolls to the top.
 - **Grid menu** (•••): **Show dates** (a header per day; off by default, so a day with one photo no longer leaves a mostly empty row), **Feature photos** (the 2x2 tiles), and the layout: Large, Comfortable, Compact or Months. Remembered on the device and used by every photo grid.
 - **Selection mode**: a floating "N selected" pill with a close button at the top (with the month select-all next to it), and a frosted action bar in place of the nav with Share, Add to, Delete, Favorite and More. Selected photos shrink only slightly with a blue check, so the grid stays dense.
-- The nav pill is more see-through, and the current tab gets a blue tint.
+- The nav pill and the top controls copy Google Photos' measurements and colours: dark grey glass, a navy capsule behind the current tab, regular-weight (not bold) labels.
 - **Type**: SF Pro on iPhone, tuned Inter on Android, with tighter large headlines.
+
+### Fixed
+- On Android phones with the 3-button navigation bar the bottom nav and the selection action bar sat partly under a solid black system bar (the selection labels were hidden). The system bars are now transparent and both bars float just above the buttons.
+- The phone app's nav labels used the platform font instead of Inter on Android.
 
 ### Upgrade notes
 - One database migration (`0009_preview_clips`, a new `clip_path` column on `assets`) runs on start. After it, a background job queues a clip for every existing video; on a 20k-item library with a few thousand videos expect it to take a while at one clip at a time. It needs ffmpeg (already in the standard image).

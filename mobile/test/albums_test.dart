@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -8,6 +10,7 @@ import 'package:photox/features/albums/albums_controller.dart';
 import 'package:photox/features/albums/albums_screen.dart';
 import 'package:photox/features/collections/collections_screen.dart';
 import 'package:photox/features/collections/create_screen.dart';
+import 'package:photox/features/create/create_api.dart';
 import 'package:photox/features/library/import_card.dart';
 import 'package:photox/features/people/people_controller.dart';
 import 'package:photox/features/library/locked.dart';
@@ -155,14 +158,18 @@ void main() {
     expect(find.text('Family'), findsOneWidget);
   });
 
-  testWidgets('create offers an album now and flags the rest as coming soon', (tester) async {
-    await tester.pumpWidget(const ProviderScope(child: MaterialApp(home: Scaffold(body: CreateScreen()))));
+  testWidgets('create offers albums and every creation kind', (tester) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [createOptionsProvider.overrideWith((ref) => Completer<CreateOptions>().future)],
+        child: const MaterialApp(home: Scaffold(body: CreateScreen())),
+      ),
+    );
     await tester.pump();
     expect(find.text('Album'), findsOneWidget);
-    expect(find.text('Soon'), findsNWidgets(createKinds.where((k) => !k.ready).length));
-    await tester.tap(find.text('Collage'));
-    await tester.pump();
-    expect(find.text('Collage is coming soon'), findsOneWidget);
+    expect(find.text('Collage'), findsOneWidget);
+    expect(find.text('Soon'), findsNothing);
+    expect(createKinds.map((k) => k.key), ['album', 'collage', 'movie', 'animation', 'cinematic', 'remix']);
   });
 
   testWidgets('share sheet needs a 4+ character password when one is on', (tester) async {

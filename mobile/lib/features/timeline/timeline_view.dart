@@ -87,6 +87,9 @@ class TimelineView extends ConsumerStatefulWidget {
     this.selectionActions,
     this.emptyAction,
     this.pick,
+    this.pickMin = 1,
+    this.pickMax,
+    this.pickPhotosOnly = false,
     this.header,
     this.headerHeight = 0,
     this.floatingTop = false,
@@ -108,6 +111,14 @@ class TimelineView extends ConsumerStatefulWidget {
   final List<SelAction>? selectionActions;
   final Widget? emptyAction;
   final TimelinePick? pick;
+
+  /// In pick mode: how many photos the finish button needs, and the most
+  /// that can be picked. With a max of one, a tap swaps the pick.
+  final int pickMin;
+  final int? pickMax;
+
+  /// In pick mode: videos can't be picked (creations are made from photos).
+  final bool pickPhotosOnly;
 
   /// Scrolls above the first month (the memories carousel on Photos). Its
   /// height has to be known up front, like every other row in the grid.
@@ -143,6 +154,40 @@ const _actionBarH = FloatingNavBar.height;
 
 /// The ids a month select-all covers.
 Set<String> monthSelectionIds(List<TimelineAsset> assets) => {for (final a in assets) a.id};
+
+/// The selection after a change from [prev] to [next], held to pick rules:
+/// no videos when [isVideo] is given, and at most [max] photos (what was
+/// already picked stays; with a max of one the new photo replaces the old).
+/// Also returns a note to show when something was left out.
+(Set<String>, String?) limitPick(Set<String> prev, Set<String> next, {int? max, bool Function(String id)? isVideo}) {
+  var out = next;
+  String? note;
+  if (isVideo != null) {
+    final videos = {
+      for (final id in out.difference(prev))
+        if (isVideo(id)) id,
+    };
+    if (videos.isNotEmpty) {
+      out = out.difference(videos);
+      note = 'Videos can\'t be used here, only photos';
+    }
+  }
+  if (max != null && out.length > max) {
+    final added = out.difference(prev);
+    if (max == 1 && added.isNotEmpty) return ({added.last}, note);
+    final kept = prev.intersection(out);
+    out = {...kept.take(max), ...added.take(math.max(0, max - kept.length))};
+    note = [?note, 'You can pick up to $max photos'].join('. ');
+  }
+  return (out, note);
+}
+
+/// The pick-mode title: a hint before anything is picked, then the count.
+String pickTitle(int n, {int min = 1, int? max}) {
+  if (max == null) return n == 0 ? 'Select photos' : '$n selected';
+  if (n == 0) return max == 1 ? 'Select a photo' : (min == max ? 'Select $max photos' : 'Select $min to $max photos');
+  return max == 1 ? '1 selected' : '$n of $max selected';
+}
 
 /// [ids] added to [selected], or taken out when all of them are in it already.
 Set<String> toggleAll(Set<String> selected, Set<String> ids) => selected.containsAll(ids) ? selected.difference(ids) : {...selected, ...ids};
@@ -418,7 +463,28 @@ class _TimelineViewState extends ConsumerState<TimelineView> with SingleTickerPr
 
   void _toggle(String id) {
     HapticFeedback.selectionClick();
-    setState(() => _selected = _selected.contains(id) ? ({..._selected}..remove(id)) : {..._selected, id});
+    _select(_selected.contains(id) ? ({..._selected}..remove(id)) : {..._selected, id});
+  }
+
+  /// Sets the selection, held to the pick rules when picking.
+  void _select(Set<String> next) {
+    final (kept, note) = limitPick(_selected, next, max: _picking ? widget.pickMax : null, isVideo: _picking && widget.pickPhotosOnly ? _isVideo : null);
+    setState(() => _selected = kept);
+    if (note != null && note != _pickNoteShown) {
+      _pickNoteShown = note;
+      ScaffoldMessenger.maybeOf(context)
+        ?..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(note)));
+    }
+    if (note == null) _pickNoteShown = null;
+  }
+
+  String? _pickNoteShown;
+
+  bool _isVideo(String id) {
+    final l = _layout;
+    final i = l?.flatIndex[id];
+    return i != null && l!.flat[i].type == 'video';
   }
 
   void _clearSelection() => setState(() => _selected = {});
@@ -442,7 +508,14 @@ class _TimelineViewState extends ConsumerState<TimelineView> with SingleTickerPr
     _dragPos = d.localPosition;
     _barShown.value = true;
     _applyDrag(g);
+    // With a single pick, a long press just picks that photo; no range drag.
+    if (_picking && widget.pickMax == 1) _dragAnchor = null;
   }
+
+  /// A day or month header tap. When picking with a cap, the pick may hold
+  /// only part of [ids]; then the tap clears them instead of adding again.
+  Set<String> _pickToggle(Set<String> ids) =>
+      _picking && widget.pickMax != null && _selected.intersection(ids).isNotEmpty ? _selected.difference(ids) : toggleAll(_selected, ids);
 
   void _onLongPressMove(LongPressMoveUpdateDetails d) {
     if (_dragAnchor == null) return;
@@ -479,7 +552,7 @@ class _TimelineViewState extends ConsumerState<TimelineView> with SingleTickerPr
     _dragLast = gid;
     final lo = math.min(a, g), hi = math.max(a, g);
     final range = {for (var i = lo; i <= hi; i++) l.flat[i].id};
-    setState(() => _selected = _dragAdd ? {..._dragBase, ...range} : _dragBase.difference(range));
+    _select(_dragAdd ? {..._dragBase, ...range} : _dragBase.difference(range));
   }
 
   void _maybeAutoScroll() {
@@ -511,7 +584,7 @@ class _TimelineViewState extends ConsumerState<TimelineView> with SingleTickerPr
     final (from, to) = l.dayRange(dayItem);
     final ids = {for (var i = from; i < to; i++) ...l.items[i].assets.map((a) => a.id)};
     HapticFeedback.selectionClick();
-    setState(() => _selected = toggleAll(_selected, ids));
+    _select(_pickToggle(ids));
   }
 
   /// Month under the top controls (an index into monthKeys), 0 above the first.
@@ -546,7 +619,7 @@ class _TimelineViewState extends ConsumerState<TimelineView> with SingleTickerPr
     if (assets.isEmpty) return;
     final ids = monthSelectionIds(assets);
     HapticFeedback.selectionClick();
-    setState(() => _selected = toggleAll(_selected, ids));
+    _select(_pickToggle(ids));
   }
 
   Future<void> _run(SelAction a) async {
@@ -961,7 +1034,7 @@ class _TimelineViewState extends ConsumerState<TimelineView> with SingleTickerPr
                   child: Padding(
                     padding: const EdgeInsets.only(right: Px.s4),
                     child: Text(
-                      n == 0 ? 'Select photos' : '$n selected',
+                      pickTitle(n, min: widget.pickMin, max: _picking ? widget.pickMax : null),
                       maxLines: 1,
                       softWrap: false,
                       overflow: TextOverflow.fade,
@@ -977,7 +1050,7 @@ class _TimelineViewState extends ConsumerState<TimelineView> with SingleTickerPr
         if (p != null)
           FilledButton(
             style: FilledButton.styleFrom(minimumSize: const Size(0, _btnH), tapTargetSize: MaterialTapTargetSize.shrinkWrap, shape: const StadiumBorder()),
-            onPressed: _selected.isEmpty || _pickBusy
+            onPressed: n < math.max(1, widget.pickMin) || _pickBusy
                 ? null
                 : () async {
                     setState(() => _pickBusy = true);

@@ -13,6 +13,11 @@ import { deleteAllSmartData, smartProgress, smartReady, smartVectorCount } from 
 import { engineStatus, usingTestSmartEngine } from '../../media/smart/engine'
 import { smartModelDir, smartModelReport, smartModelStatus, smartModelsReady } from '../../media/smart/models'
 import { SettingsSchema } from './system'
+import { and, eq, inArray, sql } from 'drizzle-orm'
+import { db, schema } from '../../db'
+import { createAiReady } from '../../media/create'
+import { usingTestCreateEngine } from '../../media/create/engine'
+import { createModelDir, createModelReport, createModelStatus } from '../../media/create/models'
 
 export const adminMediaRoutes = router()
 const tags = ['Admin: Media']
@@ -199,4 +204,44 @@ adminMediaRoutes.openapi(createRoute({
   await deleteAllSmartData({ models: !c.req.valid('json').keepModels })
   await audit(c, 'admin.smart.delete_all')
   return c.json({ ok: true as const }, 200)
+})
+
+// ---------- creations ----------
+
+const CreateStatus = z.object({
+  enabled: z.boolean(), ai: z.boolean(),
+  ready: z.boolean().openapi({ description: 'AI creations on, with every model file in place' }),
+  engine: z.enum(['onnx', 'test']),
+  downloading: z.boolean(), error: z.string().nullable(), lastDownloadAt: z.string().nullable(),
+  models: z.array(FaceModel), modelDir: z.string(),
+  queued: z.number().openapi({ description: 'Creations waiting or being made right now' }),
+}).openapi('CreateStatus')
+
+adminMediaRoutes.openapi(createRoute({
+  method: 'get', path: '/admin/create', tags, security: secured,
+  summary: 'Creations status: AI model files and how many creations are waiting',
+  responses: { 200: json(CreateStatus), ...errors },
+}), async (c) => {
+  const { create } = await getSettings()
+  const [models, ready, downloadJob, [{ n }]] = await Promise.all([
+    createModelReport(), createAiReady(), hasActiveJob('create.model.download'),
+    db.select({ n: sql<number>`count(*)::int` }).from(schema.jobs).where(and(eq(schema.jobs.type, 'create.render'), inArray(schema.jobs.status, ['queued', 'running']))),
+  ])
+  return c.json({
+    enabled: create.enabled, ai: create.ai, ready, engine: usingTestCreateEngine() ? ('test' as const) : ('onnx' as const),
+    downloading: createModelStatus.downloading || downloadJob,
+    error: createModelStatus.error, lastDownloadAt: createModelStatus.lastDownloadAt,
+    models, modelDir: createModelDir(), queued: n,
+  }, 200)
+})
+
+adminMediaRoutes.openapi(createRoute({
+  method: 'post', path: '/admin/create/download', tags, security: secured,
+  summary: 'Fetch the AI creation models again (after a failed download)',
+  responses: { 200: json(LivePhotoBackfill), ...errors },
+}), async (c) => {
+  const busy = await hasActiveJob('create.model.download')
+  if (!busy) await enqueue('create.model.download', {}, { priority: -5, maxAttempts: 2 })
+  await audit(c, 'admin.create.download')
+  return c.json({ queued: !busy }, 200)
 })

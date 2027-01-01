@@ -25,6 +25,8 @@ const LANES: Record<string, Lane> = {
   faces: { types: ['faces.model.download', 'faces.detect', 'faces.cluster', 'faces.backfill'], workers: () => 1, active: 0 },
   // Smart search indexing: the same rules, in its own lane so a long People sweep does not hold it up.
   smart: { types: ['smart.model.download', 'smart.embed', 'smart.backfill'], workers: () => 1, active: 0 },
+  // Creations (collages, movies, remixes): one at a time, each a few seconds to a minute of CPU.
+  create: { types: ['create.render', 'create.model.download'], workers: () => 1, active: 0 },
   system: { types: ['trash.purge', 'storage.move', 'backup.run', 'maintenance', 'user.delete', 'geodata.download', 'places.backfill', 'storage.dedupe', 'duo.merge', 'duo.autosave', 'vault.migrate', 'uploads.cleanup', 'livephotos.backfill', 'images.meta', 'import.run', 'clips.backfill'], workers: () => 1, active: 0 },
 }
 

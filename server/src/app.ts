@@ -19,6 +19,7 @@ import { adminStorageRoutes } from './routes/admin/storage'
 import { adminSystemRoutes } from './routes/admin/system'
 import { adminUserRoutes } from './routes/admin/users'
 import { legalPage, legalRoutes } from './routes/legal'
+import { createRoutes } from './routes/create'
 import { albumRoutes } from './routes/albums'
 import { assetRoutes } from './routes/assets'
 import { authRoutes } from './routes/auth'
@@ -94,6 +95,7 @@ export function createApp() {
   api.route('/', importRoutes)
   api.route('/', vaultRoutes)
   api.route('/', legalRoutes)
+  api.route('/', createRoutes)
 
   const admin = router()
   admin.use('/admin/*', requireUser, requireAdmin)

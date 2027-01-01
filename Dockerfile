@@ -33,7 +33,7 @@ RUN set -eux; \
     curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc; \
     echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(. /etc/os-release && echo $VERSION_CODENAME)-pgdg main" > /etc/apt/sources.list.d/pgdg.list; \
     apt-get update; \
-    apt-get install -y --no-install-recommends ffmpeg mesa-va-drivers vainfo restic postgresql-client-17 util-linux openssh-client tzdata tini; \
+    apt-get install -y --no-install-recommends ffmpeg mesa-va-drivers vainfo restic postgresql-client-17 util-linux openssh-client tzdata tini fonts-dejavu-core; \
     apt-get purge -y gnupg; apt-get autoremove -y; rm -rf /var/lib/apt/lists/*
 
 # PhotoX runs as an ordinary user (uid/gid 1000), not root. The host folders it writes to must belong to

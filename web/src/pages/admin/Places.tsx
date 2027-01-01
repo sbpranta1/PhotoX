@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { CircleCheck, Download, ExternalLink, Fingerprint, Map as MapIcon, MapPin, RefreshCw, Sparkles, Trash2, TriangleAlert, Users } from 'lucide-react'
+import { CircleCheck, Download, ExternalLink, Fingerprint, Map as MapIcon, MapPin, RefreshCw, Sparkles, Trash2, TriangleAlert, Users, Wand2 } from 'lucide-react'
 import { api, ok, type Settings } from '../../api/client'
 import { errMsg, useToast } from '../../lib/toast'
 import { Badge, Button, confirm, cx, Field, Input, PageSpinner, Progress, Section, Spinner, Switch } from '../../components/ui'
 import { googleKeyHelp, isDark, KeyChangedError, loadGoogleMaps, onGoogleAuthFailure } from '../../lib/googleMaps'
 import { useSettings } from './common'
 
-type M = Pick<Settings, 'map' | 'geocoding' | 'sharing' | 'faces' | 'smart'>
+type M = Pick<Settings, 'map' | 'geocoding' | 'sharing' | 'faces' | 'smart' | 'create'>
 const DATASETS: { v: Settings['geocoding']['dataset']; label: string }[] = [
   { v: 'cities500', label: 'Towns over 500 people (most detail, ~12 MB download)' },
   { v: 'cities1000', label: 'Towns over 1,000 people (recommended, ~10 MB)' },
@@ -43,11 +43,11 @@ export function AdminPlaces() {
     refetchInterval: (q) => (q.state.data?.downloading || pollUntil > Date.now() ? 2000 : false),
   })
 
-  const reset = () => { if (settings) setM({ map: { ...settings.map }, geocoding: { ...settings.geocoding }, sharing: { ...settings.sharing }, faces: { ...settings.faces }, smart: { ...settings.smart } }) }
+  const reset = () => { if (settings) setM({ map: { ...settings.map }, geocoding: { ...settings.geocoding }, sharing: { ...settings.sharing }, faces: { ...settings.faces }, smart: { ...settings.smart }, create: { ...settings.create } }) }
   useEffect(reset, [settings])
   if (!settings || !m) return <PageSpinner />
 
-  const dirty = JSON.stringify(m) !== JSON.stringify({ map: settings.map, geocoding: settings.geocoding, sharing: settings.sharing, faces: settings.faces, smart: settings.smart })
+  const dirty = JSON.stringify(m) !== JSON.stringify({ map: settings.map, geocoding: settings.geocoding, sharing: settings.sharing, faces: settings.faces, smart: settings.smart, create: settings.create })
   const setMap = (v: Partial<MapSettings>) => setM({ ...m, map: { ...m.map, ...v } })
   const setGoogle = (v: Partial<MapSettings['google']>) => setM({ ...m, map: { ...m.map, google: { ...m.map.google, ...v } } })
   const osm = m.map.provider === 'osm'
@@ -151,6 +151,8 @@ export function AdminPlaces() {
       <FaceGrouping enabled={m.faces.enabled} onChange={(v) => setM({ ...m, faces: { enabled: v } })} dirty={dirty} saved={settings.faces.enabled} />
 
       <SmartSearch value={m.smart} onChange={(v) => setM({ ...m, smart: { ...m.smart, ...v } })} dirty={dirty} saved={settings.smart.enabled} />
+
+      <Creations value={m.create} onChange={(v) => setM({ ...m, create: { ...m.create, ...v } })} />
 
       <Section title="Duplicate detection" description="Each photo gets a visual fingerprint so the Duplicates page can find near-identical shots, resized copies and re-saved JPEGs. With Smart search on, edited copies, crops and burst shots are found as well.">
         <Button variant="ghost" onClick={() => act('hashes', () => ok(api.POST('/api/admin/jobs/reprocess', { body: { scope: 'hashes' } })).then((r) => r.affected), n)} loading={busy === 'hashes'}><Fingerprint className="size-4" />Fingerprint photos that are missing one</Button>
@@ -354,6 +356,54 @@ function SmartSearch({ value, onChange, dirty, saved }: { value: Settings['smart
           </Button>
           <Button variant="ghost" onClick={wipe} loading={busy === 'wipe'}><Trash2 className="size-4" />Delete all Smart search data</Button>
         </div>
+      </div>
+    </Section>
+  )
+}
+
+function Creations({ value, onChange }: { value: Settings['create']; onChange: (v: Partial<Settings['create']>) => void }) {
+  const toast = useToast()
+  const qc = useQueryClient()
+  const [busy, setBusy] = useState(false)
+  const f = useQuery({
+    queryKey: ['admin', 'create'], queryFn: () => ok(api.GET('/api/admin/create')),
+    refetchInterval: (q) => (q.state.data?.downloading || (q.state.data?.queued ?? 0) > 0 ? 3000 : false),
+  }).data
+  const retry = async () => {
+    setBusy(true)
+    try { await ok(api.POST('/api/admin/create/download')); toast('Downloading the AI models'); qc.invalidateQueries({ queryKey: ['admin', 'create'] }) }
+    catch (e) { toast(errMsg(e), 'error') }
+    setBusy(false)
+  }
+  const mb = f ? Math.round(f.models.reduce((n, m) => n + m.bytes, 0) / 1e6) : 49
+  return (
+    <Section title="Creations"
+      description="The Create tab in the app: collages, highlight videos with music, animations from bursts, and photo remixes (pencil, watercolor). Everything is made on this server and saved as a new item in the person's library; no photo is sent anywhere."
+      actions={f && <Badge tone={!f.enabled ? 'zinc' : f.downloading ? 'blue' : f.error ? 'red' : f.ai && !f.ready ? 'amber' : 'green'}>
+        {!f.enabled ? 'Off' : f.downloading ? 'Downloading models...' : f.error ? 'Download failed' : f.ai && !f.ready ? 'Waiting for models' : f.queued ? `${f.queued} being made` : 'Ready'}
+      </Badge>}>
+      <div className="space-y-4">
+        <Switch checked={value.enabled} onChange={(v) => onChange({ enabled: v })} label="Let people make creations"
+          description="On by default. Off hides collages, movies, animations, cinematic photos and remixes in the app; creations already made stay in people's libraries." />
+        <Switch checked={value.ai} onChange={(v) => onChange({ ai: v })} disabled={!value.enabled} label="AI creations"
+          description={`Adds cinematic photos (a 3D zoom from a depth model) and the Ink, Anime and Dreamy remix styles. Switching it on downloads four small models (about ${mb} MB, once, all Apache-2.0). They run on the CPU in a few seconds per photo.`} />
+        {f?.error && <p className="text-sm text-red-600">{f.error}</p>}
+        {f && value.ai && (
+          <ul className="space-y-1 text-xs text-zinc-500">
+            {f.models.map((m) => (
+              <li key={m.key} className="flex flex-wrap items-center gap-2">
+                {m.present ? <CircleCheck className="size-3.5 text-green-600" /> : <TriangleAlert className="size-3.5 text-amber-500" />}
+                <code className="font-mono">{m.file}</code>
+                <span>{(m.bytes / 1e6).toFixed(1)} MB · {m.licence}</span>
+                <a href={m.source} target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 text-brand-600 hover:underline dark:text-brand-400">source<ExternalLink className="size-3" /></a>
+              </li>
+            ))}
+            <li>Offline server? Put those files in <code className="font-mono">{f.modelDir}</code> by hand; the checksum is checked either way.</li>
+          </ul>
+        )}
+        {f && f.ai && !f.ready && !f.downloading && (
+          <Button onClick={retry} loading={busy}><Wand2 className="size-4" />Download the AI models again</Button>
+        )}
       </div>
     </Section>
   )

@@ -1720,6 +1720,32 @@ class BulkResult {
       );
 }
 
+class Burst {
+  const Burst({required this.assetIds, required this.coverId, required this.takenAt});
+
+  final List<String> assetIds;
+  final String coverId;
+  final String takenAt;
+
+  factory Burst.fromJson(Map<String, dynamic> j) => Burst(
+        assetIds: (j['assetIds'] as List).map((e) => (e as String)).toList(),
+        coverId: (j['coverId'] as String),
+        takenAt: (j['takenAt'] as String),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'assetIds': assetIds.map((e) => e).toList(),
+        'coverId': coverId,
+        'takenAt': takenAt,
+      };
+
+  Burst copyWith({List<String>? assetIds, String? coverId, String? takenAt}) => Burst(
+        assetIds: assetIds ?? this.assetIds,
+        coverId: coverId ?? this.coverId,
+        takenAt: takenAt ?? this.takenAt,
+      );
+}
+
 class ChangePasswordRequest {
   const ChangePasswordRequest({this.currentPassword, required this.newPassword});
 
@@ -1831,6 +1857,63 @@ class ClaimResponseClaimedItem {
       );
 }
 
+class CollageCell {
+  const CollageCell({required this.x, required this.y, required this.w, required this.h});
+
+  final double x;
+  final double y;
+  final double w;
+  final double h;
+
+  factory CollageCell.fromJson(Map<String, dynamic> j) => CollageCell(
+        x: (j['x'] as num).toDouble(),
+        y: (j['y'] as num).toDouble(),
+        w: (j['w'] as num).toDouble(),
+        h: (j['h'] as num).toDouble(),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'x': x,
+        'y': y,
+        'w': w,
+        'h': h,
+      };
+
+  CollageCell copyWith({double? x, double? y, double? w, double? h}) => CollageCell(
+        x: x ?? this.x,
+        y: y ?? this.y,
+        w: w ?? this.w,
+        h: h ?? this.h,
+      );
+}
+
+class CollageTemplate {
+  const CollageTemplate({required this.id, required this.count, required this.cells});
+
+  final String id;
+  final int count;
+  /// Unit-square rectangles, left to right and top to bottom
+  final List<CollageCell> cells;
+
+  factory CollageTemplate.fromJson(Map<String, dynamic> j) => CollageTemplate(
+        id: (j['id'] as String),
+        count: (j['count'] as num).toInt(),
+        cells: (j['cells'] as List).map((e) => CollageCell.fromJson(e as Map<String, dynamic>)).toList(),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'count': count,
+        'cells': cells.map((e) => e.toJson()).toList(),
+      };
+
+  CollageTemplate copyWith({String? id, int? count, List<CollageCell>? cells}) => CollageTemplate(
+        id: id ?? this.id,
+        count: count ?? this.count,
+        cells: cells ?? this.cells,
+      );
+}
+
 class CommentRequest {
   const CommentRequest({required this.body, this.assetId});
 
@@ -1926,6 +2009,253 @@ class CreateInviteRequest {
       );
 }
 
+class CreateJob {
+  const CreateJob({required this.id, required this.kind, required this.status, required this.phase, required this.fraction, required this.resultAssetId, required this.error});
+
+  final int id;
+  /// One of: collage, movie, animation, cinematic, remix.
+  final String kind;
+  /// One of: queued, running, done, failed.
+  final String status;
+  /// What it is doing now, for a progress line
+  final String? phase;
+  /// 0 to 1
+  final double fraction;
+  /// The new item, once done
+  final String? resultAssetId;
+  final String? error;
+
+  factory CreateJob.fromJson(Map<String, dynamic> j) => CreateJob(
+        id: (j['id'] as num).toInt(),
+        kind: (j['kind'] as String),
+        status: (j['status'] as String),
+        phase: j['phase'] == null ? null : (j['phase'] as String),
+        fraction: (j['fraction'] as num).toDouble(),
+        resultAssetId: j['resultAssetId'] == null ? null : (j['resultAssetId'] as String),
+        error: j['error'] == null ? null : (j['error'] as String),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'kind': kind,
+        'status': status,
+        'phase': phase,
+        'fraction': fraction,
+        'resultAssetId': resultAssetId,
+        'error': error,
+      };
+
+  CreateJob copyWith({int? id, String? kind, String? status, String? phase, double? fraction, String? resultAssetId, String? error}) => CreateJob(
+        id: id ?? this.id,
+        kind: kind ?? this.kind,
+        status: status ?? this.status,
+        phase: phase ?? this.phase,
+        fraction: fraction ?? this.fraction,
+        resultAssetId: resultAssetId ?? this.resultAssetId,
+        error: error ?? this.error,
+      );
+}
+
+class CreateJobStarted {
+  const CreateJobStarted({required this.jobId});
+
+  final int jobId;
+
+  factory CreateJobStarted.fromJson(Map<String, dynamic> j) => CreateJobStarted(
+        jobId: (j['jobId'] as num).toInt(),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'jobId': jobId,
+      };
+
+  CreateJobStarted copyWith({int? jobId}) => CreateJobStarted(
+        jobId: jobId ?? this.jobId,
+      );
+}
+
+class CreateOptions {
+  const CreateOptions({required this.enabled, required this.ai, required this.templates, required this.styles, required this.moods, required this.limits});
+
+  /// False when an admin has switched the Create tab off
+  final bool enabled;
+  final CreateOptionsAi ai;
+  final List<CollageTemplate> templates;
+  final List<RemixStyle> styles;
+  final List<CreateOptionsMoodsItem> moods;
+  final CreateOptionsLimits limits;
+
+  factory CreateOptions.fromJson(Map<String, dynamic> j) => CreateOptions(
+        enabled: (j['enabled'] as bool),
+        ai: CreateOptionsAi.fromJson(j['ai'] as Map<String, dynamic>),
+        templates: (j['templates'] as List).map((e) => CollageTemplate.fromJson(e as Map<String, dynamic>)).toList(),
+        styles: (j['styles'] as List).map((e) => RemixStyle.fromJson(e as Map<String, dynamic>)).toList(),
+        moods: (j['moods'] as List).map((e) => CreateOptionsMoodsItem.fromJson(e as Map<String, dynamic>)).toList(),
+        limits: CreateOptionsLimits.fromJson(j['limits'] as Map<String, dynamic>),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'enabled': enabled,
+        'ai': ai.toJson(),
+        'templates': templates.map((e) => e.toJson()).toList(),
+        'styles': styles.map((e) => e.toJson()).toList(),
+        'moods': moods.map((e) => e.toJson()).toList(),
+        'limits': limits.toJson(),
+      };
+
+  CreateOptions copyWith({bool? enabled, CreateOptionsAi? ai, List<CollageTemplate>? templates, List<RemixStyle>? styles, List<CreateOptionsMoodsItem>? moods, CreateOptionsLimits? limits}) => CreateOptions(
+        enabled: enabled ?? this.enabled,
+        ai: ai ?? this.ai,
+        templates: templates ?? this.templates,
+        styles: styles ?? this.styles,
+        moods: moods ?? this.moods,
+        limits: limits ?? this.limits,
+      );
+}
+
+class CreateOptionsAi {
+  const CreateOptionsAi({required this.enabled, required this.ready, required this.downloading});
+
+  /// An admin switched AI creations on
+  final bool enabled;
+  /// Models downloaded and checked: cinematic photos and AI styles can be made
+  final bool ready;
+  final bool downloading;
+
+  factory CreateOptionsAi.fromJson(Map<String, dynamic> j) => CreateOptionsAi(
+        enabled: (j['enabled'] as bool),
+        ready: (j['ready'] as bool),
+        downloading: (j['downloading'] as bool),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'enabled': enabled,
+        'ready': ready,
+        'downloading': downloading,
+      };
+
+  CreateOptionsAi copyWith({bool? enabled, bool? ready, bool? downloading}) => CreateOptionsAi(
+        enabled: enabled ?? this.enabled,
+        ready: ready ?? this.ready,
+        downloading: downloading ?? this.downloading,
+      );
+}
+
+class CreateOptionsLimits {
+  const CreateOptionsLimits({required this.collage, required this.movie, required this.animation});
+
+  final CreateOptionsLimitsCollage collage;
+  final CreateOptionsLimitsMovie movie;
+  final CreateOptionsLimitsAnimation animation;
+
+  factory CreateOptionsLimits.fromJson(Map<String, dynamic> j) => CreateOptionsLimits(
+        collage: CreateOptionsLimitsCollage.fromJson(j['collage'] as Map<String, dynamic>),
+        movie: CreateOptionsLimitsMovie.fromJson(j['movie'] as Map<String, dynamic>),
+        animation: CreateOptionsLimitsAnimation.fromJson(j['animation'] as Map<String, dynamic>),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'collage': collage.toJson(),
+        'movie': movie.toJson(),
+        'animation': animation.toJson(),
+      };
+
+  CreateOptionsLimits copyWith({CreateOptionsLimitsCollage? collage, CreateOptionsLimitsMovie? movie, CreateOptionsLimitsAnimation? animation}) => CreateOptionsLimits(
+        collage: collage ?? this.collage,
+        movie: movie ?? this.movie,
+        animation: animation ?? this.animation,
+      );
+}
+
+class CreateOptionsLimitsAnimation {
+  const CreateOptionsLimitsAnimation({required this.min, required this.max});
+
+  final double min;
+  final double max;
+
+  factory CreateOptionsLimitsAnimation.fromJson(Map<String, dynamic> j) => CreateOptionsLimitsAnimation(
+        min: (j['min'] as num).toDouble(),
+        max: (j['max'] as num).toDouble(),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'min': min,
+        'max': max,
+      };
+
+  CreateOptionsLimitsAnimation copyWith({double? min, double? max}) => CreateOptionsLimitsAnimation(
+        min: min ?? this.min,
+        max: max ?? this.max,
+      );
+}
+
+class CreateOptionsLimitsCollage {
+  const CreateOptionsLimitsCollage({required this.min, required this.max});
+
+  final double min;
+  final double max;
+
+  factory CreateOptionsLimitsCollage.fromJson(Map<String, dynamic> j) => CreateOptionsLimitsCollage(
+        min: (j['min'] as num).toDouble(),
+        max: (j['max'] as num).toDouble(),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'min': min,
+        'max': max,
+      };
+
+  CreateOptionsLimitsCollage copyWith({double? min, double? max}) => CreateOptionsLimitsCollage(
+        min: min ?? this.min,
+        max: max ?? this.max,
+      );
+}
+
+class CreateOptionsLimitsMovie {
+  const CreateOptionsLimitsMovie({required this.min, required this.max});
+
+  final double min;
+  final double max;
+
+  factory CreateOptionsLimitsMovie.fromJson(Map<String, dynamic> j) => CreateOptionsLimitsMovie(
+        min: (j['min'] as num).toDouble(),
+        max: (j['max'] as num).toDouble(),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'min': min,
+        'max': max,
+      };
+
+  CreateOptionsLimitsMovie copyWith({double? min, double? max}) => CreateOptionsLimitsMovie(
+        min: min ?? this.min,
+        max: max ?? this.max,
+      );
+}
+
+class CreateOptionsMoodsItem {
+  const CreateOptionsMoodsItem({required this.key, required this.label});
+
+  /// One of: calm, bright, none.
+  final String key;
+  final String label;
+
+  factory CreateOptionsMoodsItem.fromJson(Map<String, dynamic> j) => CreateOptionsMoodsItem(
+        key: (j['key'] as String),
+        label: (j['label'] as String),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'key': key,
+        'label': label,
+      };
+
+  CreateOptionsMoodsItem copyWith({String? key, String? label}) => CreateOptionsMoodsItem(
+        key: key ?? this.key,
+        label: label ?? this.label,
+      );
+}
+
 class CreateSharedLinkRequest {
   const CreateSharedLinkRequest({this.albumId, this.assetIds, this.title, this.description, this.password, this.expiresInDays, this.expiresAt, this.allowDownload, this.showMetadata});
 
@@ -1973,6 +2303,85 @@ class CreateSharedLinkRequest {
         expiresAt: expiresAt ?? this.expiresAt,
         allowDownload: allowDownload ?? this.allowDownload,
         showMetadata: showMetadata ?? this.showMetadata,
+      );
+}
+
+class CreateStatus {
+  const CreateStatus({required this.enabled, required this.ai, required this.ready, required this.engine, required this.downloading, required this.error, required this.lastDownloadAt, required this.models, required this.modelDir, required this.queued});
+
+  final bool enabled;
+  final bool ai;
+  /// AI creations on, with every model file in place
+  final bool ready;
+  /// One of: onnx, test.
+  final String engine;
+  final bool downloading;
+  final String? error;
+  final String? lastDownloadAt;
+  final List<FaceModel> models;
+  final String modelDir;
+  /// Creations waiting or being made right now
+  final double queued;
+
+  factory CreateStatus.fromJson(Map<String, dynamic> j) => CreateStatus(
+        enabled: (j['enabled'] as bool),
+        ai: (j['ai'] as bool),
+        ready: (j['ready'] as bool),
+        engine: (j['engine'] as String),
+        downloading: (j['downloading'] as bool),
+        error: j['error'] == null ? null : (j['error'] as String),
+        lastDownloadAt: j['lastDownloadAt'] == null ? null : (j['lastDownloadAt'] as String),
+        models: (j['models'] as List).map((e) => FaceModel.fromJson(e as Map<String, dynamic>)).toList(),
+        modelDir: (j['modelDir'] as String),
+        queued: (j['queued'] as num).toDouble(),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'enabled': enabled,
+        'ai': ai,
+        'ready': ready,
+        'engine': engine,
+        'downloading': downloading,
+        'error': error,
+        'lastDownloadAt': lastDownloadAt,
+        'models': models.map((e) => e.toJson()).toList(),
+        'modelDir': modelDir,
+        'queued': queued,
+      };
+
+  CreateStatus copyWith({bool? enabled, bool? ai, bool? ready, String? engine, bool? downloading, String? error, String? lastDownloadAt, List<FaceModel>? models, String? modelDir, double? queued}) => CreateStatus(
+        enabled: enabled ?? this.enabled,
+        ai: ai ?? this.ai,
+        ready: ready ?? this.ready,
+        engine: engine ?? this.engine,
+        downloading: downloading ?? this.downloading,
+        error: error ?? this.error,
+        lastDownloadAt: lastDownloadAt ?? this.lastDownloadAt,
+        models: models ?? this.models,
+        modelDir: modelDir ?? this.modelDir,
+        queued: queued ?? this.queued,
+      );
+}
+
+class CreateSuggestions {
+  const CreateSuggestions({required this.topics, required this.bursts});
+
+  final List<MovieTopic> topics;
+  final List<Burst> bursts;
+
+  factory CreateSuggestions.fromJson(Map<String, dynamic> j) => CreateSuggestions(
+        topics: (j['topics'] as List).map((e) => MovieTopic.fromJson(e as Map<String, dynamic>)).toList(),
+        bursts: (j['bursts'] as List).map((e) => Burst.fromJson(e as Map<String, dynamic>)).toList(),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'topics': topics.map((e) => e.toJson()).toList(),
+        'bursts': bursts.map((e) => e.toJson()).toList(),
+      };
+
+  CreateSuggestions copyWith({List<MovieTopic>? topics, List<Burst>? bursts}) => CreateSuggestions(
+        topics: topics ?? this.topics,
+        bursts: bursts ?? this.bursts,
       );
 }
 
@@ -4029,6 +4438,42 @@ class MoveLibraryRequest {
       );
 }
 
+class MovieTopic {
+  const MovieTopic({required this.kind, required this.key, required this.label, required this.count, required this.coverId});
+
+  /// One of: person, place, thing, recent.
+  final String kind;
+  /// Person id, city, search words, or "recent"
+  final String key;
+  final String label;
+  final int count;
+  final String coverId;
+
+  factory MovieTopic.fromJson(Map<String, dynamic> j) => MovieTopic(
+        kind: (j['kind'] as String),
+        key: (j['key'] as String),
+        label: (j['label'] as String),
+        count: (j['count'] as num).toInt(),
+        coverId: (j['coverId'] as String),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'kind': kind,
+        'key': key,
+        'label': label,
+        'count': count,
+        'coverId': coverId,
+      };
+
+  MovieTopic copyWith({String? kind, String? key, String? label, int? count, String? coverId}) => MovieTopic(
+        kind: kind ?? this.kind,
+        key: key ?? this.key,
+        label: label ?? this.label,
+        count: count ?? this.count,
+        coverId: coverId ?? this.coverId,
+      );
+}
+
 class NewRecoveryKeyRequest {
   const NewRecoveryKeyRequest({required this.current});
 
@@ -4906,6 +5351,174 @@ class PostAlbumsByIdAssetsResponse {
       );
 }
 
+class PostCreateAnimationBody {
+  const PostCreateAnimationBody({required this.assetIds, this.tzOffsetMin});
+
+  /// In time order
+  final List<String> assetIds;
+  /// Your UTC offset in minutes east of UTC, for the file name and date
+  final int? tzOffsetMin;
+
+  factory PostCreateAnimationBody.fromJson(Map<String, dynamic> j) => PostCreateAnimationBody(
+        assetIds: (j['assetIds'] as List).map((e) => (e as String)).toList(),
+        tzOffsetMin: j['tzOffsetMin'] == null ? null : (j['tzOffsetMin'] as num).toInt(),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'assetIds': assetIds.map((e) => e).toList(),
+        'tzOffsetMin': ?tzOffsetMin,
+      };
+
+  PostCreateAnimationBody copyWith({List<String>? assetIds, int? tzOffsetMin}) => PostCreateAnimationBody(
+        assetIds: assetIds ?? this.assetIds,
+        tzOffsetMin: tzOffsetMin ?? this.tzOffsetMin,
+      );
+}
+
+class PostCreateCinematicBody {
+  const PostCreateCinematicBody({required this.assetId, this.tzOffsetMin});
+
+  final String assetId;
+  /// Your UTC offset in minutes east of UTC, for the file name and date
+  final int? tzOffsetMin;
+
+  factory PostCreateCinematicBody.fromJson(Map<String, dynamic> j) => PostCreateCinematicBody(
+        assetId: (j['assetId'] as String),
+        tzOffsetMin: j['tzOffsetMin'] == null ? null : (j['tzOffsetMin'] as num).toInt(),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'assetId': assetId,
+        'tzOffsetMin': ?tzOffsetMin,
+      };
+
+  PostCreateCinematicBody copyWith({String? assetId, int? tzOffsetMin}) => PostCreateCinematicBody(
+        assetId: assetId ?? this.assetId,
+        tzOffsetMin: tzOffsetMin ?? this.tzOffsetMin,
+      );
+}
+
+class PostCreateCollageBody {
+  const PostCreateCollageBody({required this.assetIds, this.templateId, this.background, this.tzOffsetMin});
+
+  /// In cell order
+  final List<String> assetIds;
+  /// A layout from /create/options for this many photos; the first one if left out
+  final String? templateId;
+  /// One of: white, black.
+  final String? background;
+  /// Your UTC offset in minutes east of UTC, for the file name and date
+  final int? tzOffsetMin;
+
+  factory PostCreateCollageBody.fromJson(Map<String, dynamic> j) => PostCreateCollageBody(
+        assetIds: (j['assetIds'] as List).map((e) => (e as String)).toList(),
+        templateId: j['templateId'] == null ? null : (j['templateId'] as String),
+        background: j['background'] == null ? null : (j['background'] as String),
+        tzOffsetMin: j['tzOffsetMin'] == null ? null : (j['tzOffsetMin'] as num).toInt(),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'assetIds': assetIds.map((e) => e).toList(),
+        'templateId': ?templateId,
+        'background': ?background,
+        'tzOffsetMin': ?tzOffsetMin,
+      };
+
+  PostCreateCollageBody copyWith({List<String>? assetIds, String? templateId, String? background, int? tzOffsetMin}) => PostCreateCollageBody(
+        assetIds: assetIds ?? this.assetIds,
+        templateId: templateId ?? this.templateId,
+        background: background ?? this.background,
+        tzOffsetMin: tzOffsetMin ?? this.tzOffsetMin,
+      );
+}
+
+class PostCreateMovieBody {
+  const PostCreateMovieBody({this.assetIds, this.topic, this.title, this.mood, this.tzOffsetMin});
+
+  final List<String>? assetIds;
+  final PostCreateMovieBodyTopic? topic;
+  final String? title;
+  /// One of: calm, bright, none.
+  final String? mood;
+  /// Your UTC offset in minutes east of UTC, for the file name and date
+  final int? tzOffsetMin;
+
+  factory PostCreateMovieBody.fromJson(Map<String, dynamic> j) => PostCreateMovieBody(
+        assetIds: j['assetIds'] == null ? null : (j['assetIds'] as List).map((e) => (e as String)).toList(),
+        topic: j['topic'] == null ? null : PostCreateMovieBodyTopic.fromJson(j['topic'] as Map<String, dynamic>),
+        title: j['title'] == null ? null : (j['title'] as String),
+        mood: j['mood'] == null ? null : (j['mood'] as String),
+        tzOffsetMin: j['tzOffsetMin'] == null ? null : (j['tzOffsetMin'] as num).toInt(),
+      );
+
+  Map<String, dynamic> toJson() => {
+        if (assetIds != null) 'assetIds': assetIds!.map((e) => e).toList(),
+        if (topic != null) 'topic': topic!.toJson(),
+        'title': ?title,
+        'mood': ?mood,
+        'tzOffsetMin': ?tzOffsetMin,
+      };
+
+  PostCreateMovieBody copyWith({List<String>? assetIds, PostCreateMovieBodyTopic? topic, String? title, String? mood, int? tzOffsetMin}) => PostCreateMovieBody(
+        assetIds: assetIds ?? this.assetIds,
+        topic: topic ?? this.topic,
+        title: title ?? this.title,
+        mood: mood ?? this.mood,
+        tzOffsetMin: tzOffsetMin ?? this.tzOffsetMin,
+      );
+}
+
+class PostCreateMovieBodyTopic {
+  const PostCreateMovieBodyTopic({required this.kind, required this.key});
+
+  /// One of: person, place, thing, recent.
+  final String kind;
+  final String key;
+
+  factory PostCreateMovieBodyTopic.fromJson(Map<String, dynamic> j) => PostCreateMovieBodyTopic(
+        kind: (j['kind'] as String),
+        key: (j['key'] as String),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'kind': kind,
+        'key': key,
+      };
+
+  PostCreateMovieBodyTopic copyWith({String? kind, String? key}) => PostCreateMovieBodyTopic(
+        kind: kind ?? this.kind,
+        key: key ?? this.key,
+      );
+}
+
+class PostCreateRemixBody {
+  const PostCreateRemixBody({required this.assetId, required this.style, this.tzOffsetMin});
+
+  final String assetId;
+  /// One of: pencil, watercolor, ink, anime, dreamy.
+  final String style;
+  /// Your UTC offset in minutes east of UTC, for the file name and date
+  final int? tzOffsetMin;
+
+  factory PostCreateRemixBody.fromJson(Map<String, dynamic> j) => PostCreateRemixBody(
+        assetId: (j['assetId'] as String),
+        style: (j['style'] as String),
+        tzOffsetMin: j['tzOffsetMin'] == null ? null : (j['tzOffsetMin'] as num).toInt(),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'assetId': assetId,
+        'style': style,
+        'tzOffsetMin': ?tzOffsetMin,
+      };
+
+  PostCreateRemixBody copyWith({String? assetId, String? style, int? tzOffsetMin}) => PostCreateRemixBody(
+        assetId: assetId ?? this.assetId,
+        style: style ?? this.style,
+        tzOffsetMin: tzOffsetMin ?? this.tzOffsetMin,
+      );
+}
+
 class PostDuplicatesDismissBody {
   const PostDuplicatesDismissBody({required this.keys});
 
@@ -5295,6 +5908,42 @@ class RegisterRequest {
         email: email ?? this.email,
         password: password ?? this.password,
         inviteToken: inviteToken ?? this.inviteToken,
+      );
+}
+
+class RemixStyle {
+  const RemixStyle({required this.key, required this.label, required this.description, required this.ai, required this.available});
+
+  /// One of: pencil, watercolor, ink, anime, dreamy.
+  final String key;
+  final String label;
+  final String description;
+  /// Needs the AI creation models
+  final bool ai;
+  final bool available;
+
+  factory RemixStyle.fromJson(Map<String, dynamic> j) => RemixStyle(
+        key: (j['key'] as String),
+        label: (j['label'] as String),
+        description: (j['description'] as String),
+        ai: (j['ai'] as bool),
+        available: (j['available'] as bool),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'key': key,
+        'label': label,
+        'description': description,
+        'ai': ai,
+        'available': available,
+      };
+
+  RemixStyle copyWith({String? key, String? label, String? description, bool? ai, bool? available}) => RemixStyle(
+        key: key ?? this.key,
+        label: label ?? this.label,
+        description: description ?? this.description,
+        ai: ai ?? this.ai,
+        available: available ?? this.available,
       );
 }
 
@@ -5788,7 +6437,7 @@ class SetPinRequest {
 }
 
 class Settings {
-  const Settings({required this.server, required this.registration, required this.auth, required this.library, required this.backup, required this.transcode, required this.map, required this.geocoding, required this.faces, required this.smart, required this.sharing, required this.security, required this.import, required this.legal});
+  const Settings({required this.server, required this.registration, required this.auth, required this.library, required this.backup, required this.transcode, required this.map, required this.geocoding, required this.faces, required this.smart, required this.create, required this.sharing, required this.security, required this.import, required this.legal});
 
   final SettingsServer server;
   final SettingsRegistration registration;
@@ -5800,6 +6449,7 @@ class Settings {
   final SettingsGeocoding geocoding;
   final SettingsFaces faces;
   final SettingsSmart smart;
+  final SettingsCreate create;
   final SettingsSharing sharing;
   final SettingsSecurity security;
   final SettingsImport import;
@@ -5816,6 +6466,7 @@ class Settings {
         geocoding: SettingsGeocoding.fromJson(j['geocoding'] as Map<String, dynamic>),
         faces: SettingsFaces.fromJson(j['faces'] as Map<String, dynamic>),
         smart: SettingsSmart.fromJson(j['smart'] as Map<String, dynamic>),
+        create: SettingsCreate.fromJson(j['create'] as Map<String, dynamic>),
         sharing: SettingsSharing.fromJson(j['sharing'] as Map<String, dynamic>),
         security: SettingsSecurity.fromJson(j['security'] as Map<String, dynamic>),
         import: SettingsImport.fromJson(j['import'] as Map<String, dynamic>),
@@ -5833,13 +6484,14 @@ class Settings {
         'geocoding': geocoding.toJson(),
         'faces': faces.toJson(),
         'smart': smart.toJson(),
+        'create': create.toJson(),
         'sharing': sharing.toJson(),
         'security': security.toJson(),
         'import': import.toJson(),
         'legal': legal.toJson(),
       };
 
-  Settings copyWith({SettingsServer? server, SettingsRegistration? registration, SettingsAuth? auth, SettingsLibrary? library, SettingsBackup? backup, SettingsTranscode? transcode, SettingsMap? map, SettingsGeocoding? geocoding, SettingsFaces? faces, SettingsSmart? smart, SettingsSharing? sharing, SettingsSecurity? security, SettingsImport? import, SettingsLegal? legal}) => Settings(
+  Settings copyWith({SettingsServer? server, SettingsRegistration? registration, SettingsAuth? auth, SettingsLibrary? library, SettingsBackup? backup, SettingsTranscode? transcode, SettingsMap? map, SettingsGeocoding? geocoding, SettingsFaces? faces, SettingsSmart? smart, SettingsCreate? create, SettingsSharing? sharing, SettingsSecurity? security, SettingsImport? import, SettingsLegal? legal}) => Settings(
         server: server ?? this.server,
         registration: registration ?? this.registration,
         auth: auth ?? this.auth,
@@ -5850,6 +6502,7 @@ class Settings {
         geocoding: geocoding ?? this.geocoding,
         faces: faces ?? this.faces,
         smart: smart ?? this.smart,
+        create: create ?? this.create,
         sharing: sharing ?? this.sharing,
         security: security ?? this.security,
         import: import ?? this.import,
@@ -6020,6 +6673,30 @@ class SettingsBackupSchedule {
       );
 }
 
+class SettingsCreate {
+  const SettingsCreate({required this.enabled, required this.ai});
+
+  /// Show the Create tab (collages, movies, animations, remixes)
+  final bool enabled;
+  /// Cinematic photos and AI remix styles: downloads about 50 MB of models on enable
+  final bool ai;
+
+  factory SettingsCreate.fromJson(Map<String, dynamic> j) => SettingsCreate(
+        enabled: (j['enabled'] as bool),
+        ai: (j['ai'] as bool),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'enabled': enabled,
+        'ai': ai,
+      };
+
+  SettingsCreate copyWith({bool? enabled, bool? ai}) => SettingsCreate(
+        enabled: enabled ?? this.enabled,
+        ai: ai ?? this.ai,
+      );
+}
+
 class SettingsFaces {
   const SettingsFaces({required this.enabled});
 
@@ -6186,7 +6863,7 @@ class SettingsMapGoogle {
 }
 
 class SettingsPatch {
-  const SettingsPatch({this.server, this.registration, this.auth, this.library, this.backup, this.transcode, this.map, this.geocoding, this.faces, this.smart, this.sharing, this.security, this.import, this.legal});
+  const SettingsPatch({this.server, this.registration, this.auth, this.library, this.backup, this.transcode, this.map, this.geocoding, this.faces, this.smart, this.create, this.sharing, this.security, this.import, this.legal});
 
   final SettingsPatchServer? server;
   final SettingsPatchRegistration? registration;
@@ -6198,6 +6875,7 @@ class SettingsPatch {
   final SettingsPatchGeocoding? geocoding;
   final SettingsPatchFaces? faces;
   final SettingsPatchSmart? smart;
+  final SettingsPatchCreate? create;
   final SettingsPatchSharing? sharing;
   final SettingsPatchSecurity? security;
   final SettingsPatchImport? import;
@@ -6214,6 +6892,7 @@ class SettingsPatch {
         geocoding: j['geocoding'] == null ? null : SettingsPatchGeocoding.fromJson(j['geocoding'] as Map<String, dynamic>),
         faces: j['faces'] == null ? null : SettingsPatchFaces.fromJson(j['faces'] as Map<String, dynamic>),
         smart: j['smart'] == null ? null : SettingsPatchSmart.fromJson(j['smart'] as Map<String, dynamic>),
+        create: j['create'] == null ? null : SettingsPatchCreate.fromJson(j['create'] as Map<String, dynamic>),
         sharing: j['sharing'] == null ? null : SettingsPatchSharing.fromJson(j['sharing'] as Map<String, dynamic>),
         security: j['security'] == null ? null : SettingsPatchSecurity.fromJson(j['security'] as Map<String, dynamic>),
         import: j['import'] == null ? null : SettingsPatchImport.fromJson(j['import'] as Map<String, dynamic>),
@@ -6231,13 +6910,14 @@ class SettingsPatch {
         if (geocoding != null) 'geocoding': geocoding!.toJson(),
         if (faces != null) 'faces': faces!.toJson(),
         if (smart != null) 'smart': smart!.toJson(),
+        if (create != null) 'create': create!.toJson(),
         if (sharing != null) 'sharing': sharing!.toJson(),
         if (security != null) 'security': security!.toJson(),
         if (import != null) 'import': import!.toJson(),
         if (legal != null) 'legal': legal!.toJson(),
       };
 
-  SettingsPatch copyWith({SettingsPatchServer? server, SettingsPatchRegistration? registration, SettingsPatchAuth? auth, SettingsPatchLibrary? library, SettingsPatchBackup? backup, SettingsPatchTranscode? transcode, SettingsPatchMap? map, SettingsPatchGeocoding? geocoding, SettingsPatchFaces? faces, SettingsPatchSmart? smart, SettingsPatchSharing? sharing, SettingsPatchSecurity? security, SettingsPatchImport? import, SettingsPatchLegal? legal}) => SettingsPatch(
+  SettingsPatch copyWith({SettingsPatchServer? server, SettingsPatchRegistration? registration, SettingsPatchAuth? auth, SettingsPatchLibrary? library, SettingsPatchBackup? backup, SettingsPatchTranscode? transcode, SettingsPatchMap? map, SettingsPatchGeocoding? geocoding, SettingsPatchFaces? faces, SettingsPatchSmart? smart, SettingsPatchCreate? create, SettingsPatchSharing? sharing, SettingsPatchSecurity? security, SettingsPatchImport? import, SettingsPatchLegal? legal}) => SettingsPatch(
         server: server ?? this.server,
         registration: registration ?? this.registration,
         auth: auth ?? this.auth,
@@ -6248,6 +6928,7 @@ class SettingsPatch {
         geocoding: geocoding ?? this.geocoding,
         faces: faces ?? this.faces,
         smart: smart ?? this.smart,
+        create: create ?? this.create,
         sharing: sharing ?? this.sharing,
         security: security ?? this.security,
         import: import ?? this.import,
@@ -6415,6 +7096,30 @@ class SettingsPatchBackupSchedule {
         frequency: frequency ?? this.frequency,
         time: time ?? this.time,
         weekday: weekday ?? this.weekday,
+      );
+}
+
+class SettingsPatchCreate {
+  const SettingsPatchCreate({this.enabled, this.ai});
+
+  /// Show the Create tab (collages, movies, animations, remixes)
+  final bool? enabled;
+  /// Cinematic photos and AI remix styles: downloads about 50 MB of models on enable
+  final bool? ai;
+
+  factory SettingsPatchCreate.fromJson(Map<String, dynamic> j) => SettingsPatchCreate(
+        enabled: j['enabled'] == null ? null : (j['enabled'] as bool),
+        ai: j['ai'] == null ? null : (j['ai'] as bool),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'enabled': ?enabled,
+        'ai': ?ai,
+      };
+
+  SettingsPatchCreate copyWith({bool? enabled, bool? ai}) => SettingsPatchCreate(
+        enabled: enabled ?? this.enabled,
+        ai: ai ?? this.ai,
       );
 }
 

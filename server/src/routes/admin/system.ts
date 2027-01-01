@@ -14,6 +14,7 @@ import { enqueue, enqueueMany } from '../../jobs/queue'
 import { resticPath } from '../../jobs/backup'
 import { releaseEngine } from '../../media/faces/engine'
 import { releaseSmartEngine } from '../../media/smart/engine'
+import { releaseCreateEngine } from '../../media/create/engine'
 import { restartStreams } from '../../media/stream'
 import { releaseFiles } from '../../lib/blobs'
 import { metrics } from '../../lib/metrics'
@@ -68,6 +69,10 @@ const SettingsSchema = z.object({
   geocoding: z.object({ enabled: z.boolean(), dataset: z.enum(['cities500', 'cities1000', 'cities5000', 'cities15000']) }),
   faces: z.object({ enabled: z.boolean() }),
   smart: z.object({ enabled: z.boolean(), gpu: z.boolean().openapi({ description: 'Try the NVIDIA GPU first (needs a CUDA build); falls back to the CPU' }) }),
+  create: z.object({
+    enabled: z.boolean().openapi({ description: 'Show the Create tab (collages, movies, animations, remixes)' }),
+    ai: z.boolean().openapi({ description: 'Cinematic photos and AI remix styles: downloads about 50 MB of models on enable' }),
+  }),
   sharing: z.object({ publicLinksEnabled: z.boolean(), maxLinkDays: z.number().int().min(1).max(3650).nullable(), duoEnabled: z.boolean() }),
   security: z.object({
     virusScan: z.enum(['off', 'warn', 'enforce']),
@@ -93,6 +98,7 @@ const SettingsPatch = z.object({
   geocoding: SettingsSchema.shape.geocoding.partial().optional(),
   faces: SettingsSchema.shape.faces.partial().optional(),
   smart: SettingsSchema.shape.smart.partial().optional(),
+  create: SettingsSchema.shape.create.partial().optional(),
   sharing: SettingsSchema.shape.sharing.partial().optional(),
   security: SettingsSchema.shape.security.partial().optional(),
   import: SettingsSchema.shape.import.partial().optional(),
@@ -119,6 +125,7 @@ adminSystemRoutes.openapi(createRoute({
   const before = await getSettings()
   const facesWere = before.faces.enabled
   const smartWas = before.smart
+  const createAiWas = before.create.ai
   const next = await updateSettings(patch)
   // Videos being watched right now switch to the new GPU/quality from their next segment.
   if (patch.transcode) restartStreams()
@@ -135,6 +142,10 @@ adminSystemRoutes.openapi(createRoute({
   } else if (patch.smart?.gpu !== undefined && patch.smart.gpu !== smartWas.gpu) {
     // Loaded again on the next photo or search, on the newly chosen device.
     await releaseSmartEngine()
+  }
+  if (patch.create?.ai !== undefined && patch.create.ai !== createAiWas) {
+    if (patch.create.ai) await enqueue('create.model.download', {}, { priority: -5, maxAttempts: 2 })
+    else await releaseCreateEngine()
   }
   const changed: Record<string, any> = structuredClone(Object.fromEntries(Object.entries(maskedSettings(next)).filter(([k]) => k in patch)))
   // The Maps key is not masked in settings (browsers need it), but it has no place in the audit log.

@@ -34,6 +34,8 @@ export type ImportArchive = {
   name: string; size: number; path: string; done: boolean; kind: ArchiveKind
   /** Read straight off disk from the server import folder (so it is never deleted afterwards). */
   plain?: boolean
+  /** The part was deleted by the 7-day cleanup before it was read (routes/imports.ts cleanupImports). */
+  removed?: boolean
 }
 export type ImportIssue = { file: string; reason: string }
 export type ImportCursor = { archive: number; after: string | null }

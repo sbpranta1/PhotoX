@@ -1682,6 +1682,32 @@ class PhotoxApi {
     return Ok.fromJson(r.data as Map<String, dynamic>);
   }
 
+  /// A person's photos and videos by name and date, to move them (no thumbnails)
+  ///
+  /// Newest upload first (or newest taken with sort=taken). Leaves out the Locked folder, the Trash and the video half of Live Photos. Opening the first page of someone else's list is written to the audit log.
+  ///
+  /// `GET /api/admin/users/{id}/items`
+  Future<AdminItemPage> getAdminUsersByIdItems(String id, {String? q, String? type, String? sort, int? cursor, int? limit, CancelToken? cancelToken}) async {
+    final r = await _dio.request<Object?>('/api/admin/users/${Uri.encodeComponent(id)}/items',
+        options: Options(method: 'GET'),
+        queryParameters: {'q': ?q, 'type': ?type, 'sort': ?sort, 'cursor': ?cursor, 'limit': ?limit},
+        cancelToken: cancelToken);
+    return AdminItemPage.fromJson(r.data as Map<String, dynamic>);
+  }
+
+  /// Give photos and videos to another person
+  ///
+  /// Changes who owns each item. Works for any account. Nothing on disk is copied. The Live Photo video half moves with its photo. Items in the Locked folder or Trash, items already theirs and files they already have are skipped with a reason. Refused as a whole (413) when it would put them over their storage quota.
+  ///
+  /// `POST /api/admin/transfer`
+  Future<TransferResult> postAdminTransfer({required TransferRequest body, CancelToken? cancelToken}) async {
+    final r = await _dio.request<Object?>('/api/admin/transfer',
+        options: Options(method: 'POST'),
+        data: body.toJson(),
+        cancelToken: cancelToken);
+    return TransferResult.fromJson(r.data as Map<String, dynamic>);
+  }
+
   /// Server settings (secrets masked)
   ///
   /// `GET /api/admin/settings`

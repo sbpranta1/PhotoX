@@ -11,7 +11,7 @@
     "typecheck": "tsc --noEmit",
     "smoke": "bun scripts/smoke.ts",
     "security": "bun scripts/security.ts",
-    "test:unit": "bun scripts/unit.ts && bun scripts/unit-memories.ts && bun scripts/unit-faces.ts && bun scripts/unit-smart.ts && bun scripts/unit-create.ts && bun scripts/unit-auth.ts && bun scripts/unit-crypto.ts && bun scripts/unit-import.ts && bun scripts/unit-navigation.ts && bun scripts/unit-legal.ts && bun scripts/unit-userdelete.ts && bun scripts/unit-reauth.ts && bun scripts/proxy-test.ts && bun scripts/disk-test.ts && bun scripts/sysbundle-test.ts"
+    "test:unit": "bun scripts/unit.ts && bun scripts/unit-memories.ts && bun scripts/unit-faces.ts && bun scripts/unit-smart.ts && bun scripts/unit-create.ts && bun scripts/unit-auth.ts && bun scripts/unit-crypto.ts && bun scripts/unit-import.ts && bun scripts/unit-importcleanup.ts && bun scripts/unit-navigation.ts && bun scripts/unit-legal.ts && bun scripts/unit-userdelete.ts && bun scripts/unit-transfer.ts && bun scripts/unit-reauth.ts && bun scripts/proxy-test.ts && bun scripts/disk-test.ts && bun scripts/sysbundle-test.ts"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.6.4",

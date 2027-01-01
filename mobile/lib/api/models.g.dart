@@ -143,6 +143,89 @@ class AdminCreatedUser {
       );
 }
 
+class AdminItem {
+  const AdminItem({required this.id, required this.filename, required this.type, required this.mimeType, required this.sizeBytes, required this.takenAt, required this.uploadedAt, required this.durationMs, required this.isArchived, required this.isLivePhoto});
+
+  final String id;
+  final String filename;
+  /// One of: image, video.
+  final String type;
+  final String mimeType;
+  final int sizeBytes;
+  /// Local time the photo was taken (no time zone)
+  final String takenAt;
+  final String uploadedAt;
+  final int? durationMs;
+  final bool isArchived;
+  final bool isLivePhoto;
+
+  factory AdminItem.fromJson(Map<String, dynamic> j) => AdminItem(
+        id: (j['id'] as String),
+        filename: (j['filename'] as String),
+        type: (j['type'] as String),
+        mimeType: (j['mimeType'] as String),
+        sizeBytes: (j['sizeBytes'] as num).toInt(),
+        takenAt: (j['takenAt'] as String),
+        uploadedAt: (j['uploadedAt'] as String),
+        durationMs: j['durationMs'] == null ? null : (j['durationMs'] as num).toInt(),
+        isArchived: (j['isArchived'] as bool),
+        isLivePhoto: (j['isLivePhoto'] as bool),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'filename': filename,
+        'type': type,
+        'mimeType': mimeType,
+        'sizeBytes': sizeBytes,
+        'takenAt': takenAt,
+        'uploadedAt': uploadedAt,
+        'durationMs': durationMs,
+        'isArchived': isArchived,
+        'isLivePhoto': isLivePhoto,
+      };
+
+  AdminItem copyWith({String? id, String? filename, String? type, String? mimeType, int? sizeBytes, String? takenAt, String? uploadedAt, int? durationMs, bool? isArchived, bool? isLivePhoto}) => AdminItem(
+        id: id ?? this.id,
+        filename: filename ?? this.filename,
+        type: type ?? this.type,
+        mimeType: mimeType ?? this.mimeType,
+        sizeBytes: sizeBytes ?? this.sizeBytes,
+        takenAt: takenAt ?? this.takenAt,
+        uploadedAt: uploadedAt ?? this.uploadedAt,
+        durationMs: durationMs ?? this.durationMs,
+        isArchived: isArchived ?? this.isArchived,
+        isLivePhoto: isLivePhoto ?? this.isLivePhoto,
+      );
+}
+
+class AdminItemPage {
+  const AdminItemPage({required this.items, required this.total, required this.nextCursor});
+
+  final List<AdminItem> items;
+  /// Items matching the filter (Locked folder and Trash never count)
+  final int total;
+  final int? nextCursor;
+
+  factory AdminItemPage.fromJson(Map<String, dynamic> j) => AdminItemPage(
+        items: (j['items'] as List).map((e) => AdminItem.fromJson(e as Map<String, dynamic>)).toList(),
+        total: (j['total'] as num).toInt(),
+        nextCursor: j['nextCursor'] == null ? null : (j['nextCursor'] as num).toInt(),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'items': items.map((e) => e.toJson()).toList(),
+        'total': total,
+        'nextCursor': nextCursor,
+      };
+
+  AdminItemPage copyWith({List<AdminItem>? items, int? total, int? nextCursor}) => AdminItemPage(
+        items: items ?? this.items,
+        total: total ?? this.total,
+        nextCursor: nextCursor ?? this.nextCursor,
+      );
+}
+
 class AdminMetrics {
   const AdminMetrics({required this.at, required this.cpu, required this.memory, required this.gpus, required this.streams});
 
@@ -8416,6 +8499,85 @@ class TranscodeTestResult {
         method: method ?? this.method,
         command: command ?? this.command,
         log: log ?? this.log,
+      );
+}
+
+class TransferRequest {
+  const TransferRequest({required this.assetIds, required this.toUserId});
+
+  final List<String> assetIds;
+  final String toUserId;
+
+  factory TransferRequest.fromJson(Map<String, dynamic> j) => TransferRequest(
+        assetIds: (j['assetIds'] as List).map((e) => (e as String)).toList(),
+        toUserId: (j['toUserId'] as String),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'assetIds': assetIds.map((e) => e).toList(),
+        'toUserId': toUserId,
+      };
+
+  TransferRequest copyWith({List<String>? assetIds, String? toUserId}) => TransferRequest(
+        assetIds: assetIds ?? this.assetIds,
+        toUserId: toUserId ?? this.toUserId,
+      );
+}
+
+class TransferResult {
+  const TransferResult({required this.moved, required this.movedIds, required this.bytes, required this.skipped});
+
+  final int moved;
+  final List<String> movedIds;
+  /// Storage that now counts for the new owner
+  final int bytes;
+  final List<TransferResultSkippedItem> skipped;
+
+  factory TransferResult.fromJson(Map<String, dynamic> j) => TransferResult(
+        moved: (j['moved'] as num).toInt(),
+        movedIds: (j['movedIds'] as List).map((e) => (e as String)).toList(),
+        bytes: (j['bytes'] as num).toInt(),
+        skipped: (j['skipped'] as List).map((e) => TransferResultSkippedItem.fromJson(e as Map<String, dynamic>)).toList(),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'moved': moved,
+        'movedIds': movedIds.map((e) => e).toList(),
+        'bytes': bytes,
+        'skipped': skipped.map((e) => e.toJson()).toList(),
+      };
+
+  TransferResult copyWith({int? moved, List<String>? movedIds, int? bytes, List<TransferResultSkippedItem>? skipped}) => TransferResult(
+        moved: moved ?? this.moved,
+        movedIds: movedIds ?? this.movedIds,
+        bytes: bytes ?? this.bytes,
+        skipped: skipped ?? this.skipped,
+      );
+}
+
+class TransferResultSkippedItem {
+  const TransferResultSkippedItem({required this.id, required this.filename, required this.reason});
+
+  final String id;
+  final String? filename;
+  final String reason;
+
+  factory TransferResultSkippedItem.fromJson(Map<String, dynamic> j) => TransferResultSkippedItem(
+        id: (j['id'] as String),
+        filename: j['filename'] == null ? null : (j['filename'] as String),
+        reason: (j['reason'] as String),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'filename': filename,
+        'reason': reason,
+      };
+
+  TransferResultSkippedItem copyWith({String? id, String? filename, String? reason}) => TransferResultSkippedItem(
+        id: id ?? this.id,
+        filename: filename ?? this.filename,
+        reason: reason ?? this.reason,
       );
 }
 

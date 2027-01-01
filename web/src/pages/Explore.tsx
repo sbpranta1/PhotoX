@@ -8,7 +8,7 @@ import { PageHeader } from '../components/Layout'
 import { SelectionBar } from '../components/SelectionBar'
 import { Viewer } from '../components/Viewer'
 import { Button, Empty, PageSpinner, cx } from '../components/ui'
-import { useDuo } from './Duo'
+import { firstName, useDuo } from './Duo'
 import { PeopleRow } from './People'
 
 const FILTER_KEYS = ['q', 'type', 'camera', 'city', 'country', 'year', 'favorite', 'hasLocation', 'includeArchived', 'who'] as const
@@ -85,7 +85,7 @@ export function SearchPage() {
         <SelectChip icon={MapPin} label="Country" value={f.country} options={s?.countries ?? []} onChange={(v) => set('country', v)} />
         <SelectChip icon={Camera} label="Camera" value={f.camera} options={s?.cameras ?? []} onChange={(v) => set('camera', v)} />
         <SelectChip icon={Calendar} label="Year" value={f.year} options={s?.years ?? []} onChange={(v) => set('year', v)} />
-        {(partner || f.who) && <SelectChip icon={Users} label="Whose" anyLabel="Everyone's" value={f.who} options={[{ value: 'mine', label: 'Mine' }, { value: 'partner', label: partner ? `${partner.name}'s` : "Partner's" }]} onChange={(v) => set('who', v)} />}
+        {(partner || f.who) && <SelectChip icon={Users} label="Whose" anyLabel="Everyone's" value={f.who} options={[{ value: 'mine', label: 'Me' }, { value: 'partner', label: partner ? firstName(partner.name) : 'Partner' }]} onChange={(v) => set('who', v)} />}
         <Chip active={f.hasLocation === 'false'} onClick={() => set('hasLocation', f.hasLocation === 'false' ? undefined : 'false')}>No location</Chip>
         <Chip active={!!f.includeArchived} onClick={() => set('includeArchived', f.includeArchived ? undefined : 'true')}>Include archived</Chip>
         {active && <Button variant="ghost" size="sm" className="h-9 shrink-0" onClick={() => setParams(new URLSearchParams(), { replace: true })}>Clear all</Button>}

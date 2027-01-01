@@ -9,7 +9,7 @@ A self-hosted, invite-only Google Photos replacement for a family, running on yo
 - Map of your photos (OpenStreetMap or **Google Maps**), search by text, date, place, camera and type (and, opt-in, by what is in a photo), an Explore page, "on this day" memories, and a near-duplicate finder.
 - Videos play as they are; only when a device can't play one, or the connection is too slow, PhotoX converts it **while it is being watched** (HLS, several qualities), with GPU acceleration (VAAPI, Quick Sync, NVENC, AMF). Nothing is converted at upload. Each video (and each Live Photo's motion) gets a 3-second silent preview clip that big tiles in the phone app autoplay.
 - Albums shared with family (view only, or can add photos) with comments and likes, and public links with password, expiry and download control.
-- **Duo**: pair two accounts (for example you and your partner) so both phones' photos show up in one timeline, with files you both have stored only once.
+- **Duo**: pair two accounts (for example you and your partner). Photos gets two tabs, **Me** and your partner's first name, and a file you both have shows in both libraries but is stored only once.
 - Memories: "on this day", **Rediscover** (random days from your past) and automatically detected **Trips**.
 - A PIN-protected **Locked folder**, and basic edits (crop, rotate, mirror, brightness, contrast, saturation, filters) that never touch the original file.
 - An admin panel for users and invites, drives and RAID health, backups, sign-in security, video, maps and background jobs.
@@ -656,7 +656,17 @@ Before publishing the mobile app on Google Play or the App Store:
 | **Create invite link** | "Their email" locks the link to one address (recommended). Pick an expiry. Each link works once |
 | Role | **User** for family; **Admin** only for people who manage the server |
 | Storage limit (GB) | Empty = unlimited. Useful if the RAID is small |
-| Per-user actions | Edit (including **Account enabled**: off blocks sign-in but keeps their photos), reset password, reset 2-step verification, sign out everywhere, delete (deletes their photos) |
+| Per-user actions | Edit (including **Account enabled**: off blocks sign-in but keeps their photos), **Move photos to someone**, reset password, reset 2-step verification, sign out everywhere, delete (deletes their photos) |
+
+**Move photos to someone** gives photos and videos from one account to another, for example pictures a child took on a parent's phone, or everything of someone who is leaving before you delete their account. The list shows only file names, types, dates and sizes: an admin never sees a thumbnail and can't open anyone else's photos, and items can't be moved into the admin's own account (or a disabled one). Search by file name, filter photos or videos, tick up to 500 items, pick the new owner and **Move**.
+
+- Nothing on disk is copied; the new owner's storage quota counts the items from then on, and a move that would put them over their limit is refused as a whole.
+- Dates, places, captions, favorites, edits and archived state come along; a Live Photo's video moves with its photo.
+- Albums, shared links and face names belong to the old owner and stay with them: the items leave albums and links they don't own, and their faces are grouped again in the new owner's People.
+- If the two people are a Duo, automatic keeping doesn't copy the items straight back to the old owner.
+- Skipped, with the reason shown: items in the Locked folder or Trash (never listed), items already theirs, and files the new owner already has.
+- Every move is in the audit log (**admin.assets.transferred**), as is opening someone's list.
+
 
 ### Storage
 - **Storage locations**: folders photos are stored in, with free space. **Add storage location** to use another mounted drive (folder browser; can create the folder). **Use for new uploads** picks where new photos go.
@@ -804,13 +814,14 @@ Who did what and when: sign-ins, failed logins, two-step verification changes, i
   - Drop **every part** at once: a photo in one part often has its `.json` metadata in another. Parts upload in pieces and continue where they stopped if the connection drops, and the import itself carries on server-side if you close the tab. The progress screen shows the phase, the file in hand, live counters, speed and an estimate, and finishes with a summary plus a CSV of anything that could not be imported.
   - Dates, places, captions, favourites, archived items and album membership come across; `-edited` copies, items in Trash/Recently Deleted and exact duplicates are skipped. Google's face names are deliberately not imported.
   - Archives already on the server can be imported without uploading them: mount a folder into the container (see the commented `import` volume in `docker-compose.yml`), put the parts in `<folder>/<your user id>/`, and switch **Import from a folder on the server** on in Admin > General. It is read-only; PhotoX never deletes from it.
+  - Uploaded parts don't stay forever: an import that was never started is deleted 7 days after its last upload. After a failed or cancelled import the parts are deleted 7 days after it ended, but the summary and CSV stay; to try again, upload the parts again.
 - **Search**: by place, camera, file name or year, with filters for dates, photos or videos, and favorites. With Smart search on (an admin switch), also by what is in the photo: `beach`, `food`, `screenshots`, `dog at the park`. The Explore page groups by place, camera and year.
 - **Map**: every photo with GPS. Click a group to zoom in; at street level it opens all the photos there. **View** opens everything in the visible area.
 - **Memories**: "on this day" photos from earlier years on the home page. The Explore page also shows **Rediscover** (a few random days from more than two months ago with at least 3 photos, a new pick each day) and **Trips** (runs of days at least 100 km from home with 6 or more photos; "home" is where you take photos on the most days).
 - **People** (menu > **People**, or the row at the top of Explore): photos grouped by who is in them, if an admin has switched face grouping on (Admin > Maps, people & sharing). Tap a face to see everything they are in, **Add a name** to name them (naming makes them searchable), and the menu to **Merge** two groups of the same person, **Hide** someone you would rather not see, or **Change the cover**. In a photo's info panel, **People in this photo** shows a chip per face: tap a name to open that person, **Who is this?** to name an unknown face, and the small remove icon to say "not them" - corrections stick, nothing puts that face back later. Locked folder photos are never looked at.
 - **Duo** (menu > **Duo**): pair your library with one other person on the server. Pick them and choose what to share (everything, or only photos taken from a date on). They accept on their Duo page. Then:
-  - The Photos page shows both libraries, with a small two-people badge on your partner's photos. The **Both / Mine / Partner's** switch above the timeline, and the **Whose** filter on Explore, narrow it down.
-  - A photo you both have (same file) appears once and is stored once. Your storage quota only counts your own photos.
+  - The Photos page gets two tabs: **Me** (your own library, with memories) and your partner's first name (what they share). The **Whose** filter on Explore does the same for search.
+  - A photo you both have (same file) shows in both tabs, in each of your libraries, but is stored on the server only once. Your storage quota only counts your own photos.
   - Partner photos are read-only. **Save to my library** (viewer, or select several) makes them yours to favorite, edit and add to albums, without storing another copy. **Automatically keep partner's photos** does this for every new one.
   - Archived, trashed and Locked folder items are never shared.
   - **End Duo** deletes nothing: photos either of you saved stay.

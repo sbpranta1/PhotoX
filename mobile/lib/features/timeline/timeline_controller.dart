@@ -4,13 +4,17 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../api/api_error.dart';
+import '../../api/client.g.dart';
 import '../../api/models.g.dart';
 import '../../core/session.dart';
+import 'photos_who.dart';
 
 /// Which slice of the library a timeline shows. Records compare by value, so
 /// the same query always maps to the same provider instance.
 typedef TimelineQuery = ({String view, String? albumId, String who});
 
+/// The Photos tab. While a Duo is active it shows one of two tabs, my
+/// library or what my partner shares ([photosWhoProvider]); otherwise everything.
 const timelineMain = (view: 'timeline', albumId: null, who: 'all');
 
 @immutable
@@ -76,16 +80,32 @@ class TimelineController extends AsyncNotifier<TimelineData> {
   final TimelineQuery query;
   final _inflight = <String>{};
 
+  /// [TimelineQuery.who], except on the Photos tab, where the Me / partner tab decides.
+  late String _who = query.who;
+  DuoStatusDuoPartner? _partner;
+
+  /// Bumped on every build, so a month that was loading for the other Photos tab is dropped.
+  int _gen = 0;
+
   @override
   Future<TimelineData> build() async {
     final api = ref.watch(apiProvider);
-    final buckets = await api.getTimelineBuckets(view: query.view, albumId: query.albumId, who: query.who);
+    final gen = ++_gen;
+    _inflight.clear();
+    if (query == timelineMain) {
+      // Both watched before the first await, so a tab switch or a new Duo rebuilds this.
+      final tab = ref.watch(photosWhoProvider);
+      final partner = ref.watch(duoPartnerProvider.future);
+      _partner = await partner;
+      _who = _partner == null ? 'all' : tab;
+    }
+    final buckets = await api.getTimelineBuckets(view: query.view, albumId: query.albumId, who: _who);
     final data = TimelineData(buckets: buckets, months: const {}, version: 0);
     // Fetch the newest two months right away so the first screen paints with
     // real tiles. An event-queue task (not a microtask) so it runs after
     // Riverpod has stored this result in `state`; loadMonth needs it.
     Future(() {
-      if (!ref.mounted) return;
+      if (!ref.mounted || gen != _gen) return;
       for (final b in buckets.take(2)) {
         loadMonth(b.month);
       }
@@ -101,20 +121,21 @@ class TimelineController extends AsyncNotifier<TimelineData> {
     final cur = state.value;
     if (cur == null || cur.months.containsKey(month) || _inflight.contains(month)) return;
     _inflight.add(month);
+    final gen = _gen;
     try {
       final api = ref.read(apiProvider);
-      final assets = await api.getTimelineBucket(view: query.view, albumId: query.albumId, who: query.who, month: month);
-      if (!ref.mounted) return;
+      final assets = await api.getTimelineBucket(view: query.view, albumId: query.albumId, who: _who, month: month);
+      if (!ref.mounted || gen != _gen) return;
       final now = state.value;
       if (now == null) return;
       state = AsyncData(now.copyWith(months: {...now.months, month: assets}, failed: {...now.failed}..remove(month)));
     } catch (e) {
-      if (!ref.mounted) return;
+      if (!ref.mounted || gen != _gen) return;
       final now = state.value;
       if (now != null) state = AsyncData(now.copyWith(failed: {...now.failed, month}));
       if (kDebugMode) debugPrint('timeline: month $month failed: ${ApiError.from(e)}');
     } finally {
-      _inflight.remove(month);
+      if (gen == _gen) _inflight.remove(month);
     }
   }
 
@@ -122,9 +143,24 @@ class TimelineController extends AsyncNotifier<TimelineData> {
   /// visible ones reload.
   Future<void> refresh() async {
     final api = ref.read(apiProvider);
-    final buckets = await api.getTimelineBuckets(view: query.view, albumId: query.albumId, who: query.who);
+    if (query == timelineMain && await _duoChanged(api)) {
+      // A Duo started or ended since: rebuild with the right tabs.
+      ref.invalidate(duoPartnerProvider);
+      return;
+    }
+    final buckets = await api.getTimelineBuckets(view: query.view, albumId: query.albumId, who: _who);
     final now = state.value;
     state = AsyncData(TimelineData(buckets: buckets, months: const {}, version: (now?.version ?? 0) + 1));
+  }
+
+  Future<bool> _duoChanged(PhotoxApi api) async {
+    try {
+      final d = (await api.getDuo()).duo;
+      final id = d != null && d.status == 'active' ? d.partner.id : null;
+      return id != _partner?.id;
+    } catch (_) {
+      return false;
+    }
   }
 
   /// Local update after a bulk action so the grid reacts instantly.

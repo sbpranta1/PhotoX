@@ -5,6 +5,7 @@ import '../../api/models.g.dart';
 import '../../core/theme.dart';
 import '../../widgets/px_image.dart';
 import '../backup/backup_widgets.dart';
+import '../timeline/photos_who.dart';
 import '../timeline/timeline_view.dart';
 import 'memories_controller.dart';
 import 'story_screen.dart';
@@ -17,19 +18,42 @@ const memoriesStripHeight = _cardH + Px.s6;
 /// The Photos tab: the timeline with the memories carousel as its header.
 /// The header is left out entirely when there is nothing to look back on, so
 /// the grid keeps starting right under the floating controls.
+///
+/// While a Duo is active, two tabs sit on top: "Me" (my library, with the
+/// memories) and my partner's first name (what they share, read-only).
+/// A photo we both have shows in both tabs; the server stores it once.
 class PhotosTimeline extends ConsumerWidget {
   const PhotosTimeline({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final cards = ref.watch(memoriesProvider).value ?? const <MemoryCard>[];
+    final partner = ref.watch(duoPartnerProvider).value;
+    final theirs = partner != null && ref.watch(photosWhoProvider) == 'partner';
+    final cards = theirs ? const <MemoryCard>[] : ref.watch(memoriesProvider).value ?? const <MemoryCard>[];
+    final strip = cards.isEmpty ? 0.0 : memoriesStripHeight;
+    final tabs = partner == null ? 0.0 : photosTabsHeight;
     return TimelineView(
+      // A fresh grid per tab: the selection and scroll position belong to one person's photos.
+      key: ValueKey(theirs ? 'photos-partner' : 'photos-mine'),
       title: 'Photos',
       floatingTop: true,
       reselectTab: 0,
       actions: const [BackupStatusButton(flat: true)],
-      header: cards.isEmpty ? null : const MemoriesStrip(),
-      headerHeight: cards.isEmpty ? 0 : memoriesStripHeight,
+      header: partner == null
+          ? (cards.isEmpty ? null : const MemoriesStrip())
+          : Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                PhotosWhoTabs(partner: partner),
+                if (cards.isNotEmpty) const MemoriesStrip(),
+              ],
+            ),
+      headerHeight: strip + tabs,
+      keepHeaderWhenEmpty: partner != null,
+      selectionActions: theirs ? partnerSelectionActions : null,
+      emptyIcon: theirs ? Icons.people_outline_rounded : Icons.photo_library_outlined,
+      emptyTitle: theirs ? 'Nothing from ${firstName(partner.name)} yet' : 'No photos yet',
+      emptyMessage: theirs ? 'Photos they back up show here.' : 'Photos you upload show up here, newest first.',
     );
   }
 }

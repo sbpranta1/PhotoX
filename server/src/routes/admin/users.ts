@@ -1,6 +1,6 @@
 import { createRoute, OpenAPIHono, z } from '@hono/zod-openapi'
 import { router } from '../../lib/router'
-import { desc, eq, sql } from 'drizzle-orm'
+import { and, desc, eq, isNull, sql } from 'drizzle-orm'
 import { db, rows, schema } from '../../db'
 import { audit } from '../../lib/audit'
 import { currentUser, hashPassword, publicUser, validatePasswordStrength } from '../../lib/auth'
@@ -11,6 +11,7 @@ import { insertUser, inviteSeal, updateUser } from '../../lib/integrity'
 import { fail, notFound } from '../../lib/errors'
 import { getSettings } from '../../lib/settings'
 import { enqueue } from '../../jobs/queue'
+import { MAX_TRANSFER, transferAssets } from '../../lib/transfer'
 import { body, errors, IdParam, json, OkSchema, secured, UserSchema } from '../schemas'
 
 export const adminUserRoutes = router()
@@ -185,4 +186,98 @@ adminUserRoutes.openapi(createRoute({ method: 'delete', path: '/admin/invites/{i
   await db.delete(schema.invites).where(eq(schema.invites.id, c.req.valid('param').id))
   await audit(c, 'admin.invite.revoked', { targetType: 'invite', targetId: c.req.valid('param').id })
   return c.json({ ok: true }, 200)
+})
+
+// ---- Moving photos and videos to another person -------------------------------------------------------
+// The admin finds items by name, type and date only: this list never carries a thumbnail, a preview, a
+// place or a caption, and nothing here serves a file, so moving someone's video doesn't mean seeing it.
+
+const AdminItem = z.object({
+  id: z.string().uuid(),
+  filename: z.string(),
+  type: z.enum(['image', 'video']),
+  mimeType: z.string(),
+  sizeBytes: z.number().int(),
+  takenAt: z.string().openapi({ description: 'Local time the photo was taken (no time zone)' }),
+  uploadedAt: z.string(),
+  durationMs: z.number().int().nullable(),
+  isArchived: z.boolean(),
+  isLivePhoto: z.boolean(),
+}).openapi('AdminItem')
+
+const AdminItemPage = z.object({
+  items: z.array(AdminItem),
+  total: z.number().int().openapi({ description: 'Items matching the filter (Locked folder and Trash never count)' }),
+  nextCursor: z.number().int().nullable(),
+}).openapi('AdminItemPage')
+
+adminUserRoutes.openapi(createRoute({
+  method: 'get', path: '/admin/users/{id}/items', tags, security: secured,
+  summary: 'A person\'s photos and videos by name and date, to move them (no thumbnails)',
+  description: 'Newest upload first (or newest taken with sort=taken). Leaves out the Locked folder, the Trash and the video half of Live Photos. Opening the first page of someone else\'s list is written to the audit log.',
+  request: {
+    params: IdParam,
+    query: z.object({
+      q: z.string().trim().max(200).optional().openapi({ description: 'Part of the file name' }),
+      type: z.enum(['image', 'video']).optional(),
+      sort: z.enum(['uploaded', 'taken']).default('uploaded'),
+      cursor: z.coerce.number().int().min(0).default(0),
+      limit: z.coerce.number().int().min(1).max(200).default(100),
+    }),
+  },
+  responses: { 200: json(AdminItemPage), ...errors },
+}), async (c) => {
+  const target = await getUser(c.req.valid('param').id)
+  const { q, type, sort, cursor, limit } = c.req.valid('query')
+  const a = schema.assets
+  const like = q ? '%' + q.replace(/[\\%_]/g, (m) => '\\' + m) + '%' : null
+  const where = and(eq(a.ownerId, target.id), isNull(a.deletedAt), eq(a.isLocked, false), eq(a.isLiveMotion, false),
+    type ? eq(a.type, type) : undefined, like ? sql`${a.originalFilename} ilike ${like}` : undefined)
+  const order = sort === 'taken' ? [desc(a.takenAt), desc(a.id)] : [desc(a.createdAt), desc(a.id)]
+  const list = await db.select({
+    id: a.id, filename: a.originalFilename, type: a.type, mimeType: a.mimeType, sizeBytes: a.sizeBytes, takenAt: a.takenAt,
+    uploadedAt: a.createdAt, durationMs: a.durationMs, isArchived: a.isArchived, live: a.livePhotoVideoId,
+  }).from(a).where(where).orderBy(...order).limit(limit + 1).offset(cursor)
+  const [{ n }] = await db.select({ n: sql<number>`count(*)::int` }).from(a).where(where)
+  if (!cursor && target.id !== currentUser(c).id) {
+    await audit(c, 'admin.user.items_listed', { targetType: 'user', targetId: target.id, details: { email: target.email, q: q ?? null, type: type ?? null } })
+  }
+  const more = list.length > limit
+  return c.json({
+    items: list.slice(0, limit).map(({ live, ...r }) => ({ ...r, uploadedAt: r.uploadedAt.toISOString(), isLivePhoto: !!live })),
+    total: n, nextCursor: more ? cursor + limit : null,
+  }, 200)
+})
+
+const TransferRequest = z.object({
+  assetIds: z.array(z.string().uuid()).min(1).max(MAX_TRANSFER),
+  toUserId: z.string().uuid(),
+}).openapi('TransferRequest')
+
+const TransferResultSchema = z.object({
+  moved: z.number().int(),
+  movedIds: z.array(z.string().uuid()),
+  bytes: z.number().int().openapi({ description: 'Storage that now counts for the new owner' }),
+  skipped: z.array(z.object({ id: z.string(), filename: z.string().nullable(), reason: z.string() })),
+}).openapi('TransferResult')
+
+adminUserRoutes.openapi(createRoute({
+  method: 'post', path: '/admin/transfer', tags, security: secured, summary: 'Give photos and videos to another person',
+  description: 'Changes who owns each item. Works for any account. Nothing on disk is copied. The Live Photo video half moves with its photo. Items in the Locked folder or Trash, items already theirs and files they already have are skipped with a reason. Refused as a whole (413) when it would put them over their storage quota. Never into the calling admin\'s own account (403), so an admin can\'t get to see anyone\'s photos this way, nor into a disabled account (400).',
+  request: { body: body(TransferRequest) },
+  responses: { 200: json(TransferResultSchema), ...errors, 413: json(z.any(), 'Over their storage quota') },
+}), async (c) => {
+  const { assetIds, toUserId } = c.req.valid('json')
+  const to = await getUser(toUserId)
+  // Moving someone's photos into your own account would let you open them.
+  if (to.id === currentUser(c).id) fail(403, 'NOT_TO_YOURSELF', "Photos can't be moved into your own account, so that nobody's photos become visible to you")
+  if (to.status !== 'active') fail(400, 'USER_DISABLED', `${to.name}'s account is disabled. Turn it back on first`)
+  const r = await transferAssets(assetIds, to)
+  if (r.moved) {
+    await audit(c, 'admin.assets.transferred', {
+      targetType: 'user', targetId: to.id,
+      details: { to: to.email, from: r.from, moved: r.moved, bytes: r.bytes, skipped: r.skipped.length, ids: r.movedIds.slice(0, 100) },
+    })
+  }
+  return c.json({ moved: r.moved, movedIds: r.movedIds, bytes: r.bytes, skipped: r.skipped }, 200)
 })

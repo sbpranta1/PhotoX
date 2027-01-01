@@ -162,9 +162,7 @@ List<JustifiedRow> squareRows(List<TimelineAsset> assets, int cols, double width
       }
       if (k >= 0) {
         final bigSize = cell * 2 + gap;
-        rows.add(
-          JustifiedRow(i, i + block, bigSize, [for (var j = 0; j < block; j++) j == k ? bigSize : cell], big: k, bigLeft: side.isEven, cell: cell),
-        );
+        rows.add(JustifiedRow(i, i + block, bigSize, [for (var j = 0; j < block; j++) j == k ? bigSize : cell], big: k, bigLeft: side.isEven, cell: cell));
         side++;
         since = 0;
         i += block;
@@ -243,16 +241,7 @@ List<TimelineItem> layoutMonth({
     final rows = squareRows(slice, cols, width, gap, features: zoom.features, flip: flip);
     for (final r in rows) {
       if (r.isFeature) flip++;
-      out.add(
-        TimelineItem.row(
-          month,
-          r,
-          slice.sublist(r.start, r.end),
-          r.height + gap,
-          monthIndex,
-          firstGlobal + from + r.start,
-        ),
-      );
+      out.add(TimelineItem.row(month, r, slice.sublist(r.start, r.end), r.height + gap, monthIndex, firstGlobal + from + r.start));
     }
   }
 

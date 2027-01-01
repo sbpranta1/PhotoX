@@ -84,10 +84,12 @@ String? autoplayClipId(TimelineAsset a) {
 /// and nothing new starts while the grid is being flung.
 class AutoplayCoordinator {
   AutoplayCoordinator() {
-    _life = AppLifecycleListener(onStateChange: (s) {
-      _foreground = s == AppLifecycleState.resumed;
-      _schedule();
-    });
+    _life = AppLifecycleListener(
+      onStateChange: (s) {
+        _foreground = s == AppLifecycleState.resumed;
+        _schedule();
+      },
+    );
   }
 
   static const maxPlaying = 2;
@@ -210,7 +212,8 @@ abstract class AutoplaySlot {
 typedef ClipPlayerFactory = VideoPlayerController Function(Uri uri, Map<String, String> headers);
 
 final clipPlayerFactoryProvider = Provider<ClipPlayerFactory>(
-  (ref) => (uri, headers) => VideoPlayerController.networkUrl(uri, httpHeaders: headers, videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true)),
+  (ref) =>
+      (uri, headers) => VideoPlayerController.networkUrl(uri, httpHeaders: headers, videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true)),
 );
 
 /// Sits over a big grid tile's thumbnail and fades the clip in when the
@@ -227,6 +230,7 @@ class _AutoplayClipState extends ConsumerState<AutoplayClip> implements Autoplay
   ScrollPosition? _position;
   AutoplayCoordinator? _coord;
   VideoPlayerController? _c;
+
   /// The clip that just stopped, still on screen while it fades out.
   VideoPlayerController? _fading;
   bool _active = false;
@@ -403,7 +407,14 @@ class AutoplayTile extends ConsumerWidget {
       title: const Text('Autoplay videos'),
       subtitle: Text(mode.label),
       trailing: const Icon(Icons.chevron_right_rounded),
-      onTap: () => showModalBottomSheet<void>(context: context, useRootNavigator: true, useSafeArea: true, showDragHandle: true, isScrollControlled: true, builder: (_) => const AutoplaySheet()),
+      onTap: () => showModalBottomSheet<void>(
+        context: context,
+        useRootNavigator: true,
+        useSafeArea: true,
+        showDragHandle: true,
+        isScrollControlled: true,
+        builder: (_) => const AutoplaySheet(),
+      ),
     );
   }
 }

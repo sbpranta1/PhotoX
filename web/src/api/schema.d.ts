@@ -12239,6 +12239,178 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/users/{id}/items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A person's photos and videos by name and date, to move them (no thumbnails)
+         * @description Newest upload first (or newest taken with sort=taken). Leaves out the Locked folder, the Trash and the video half of Live Photos. Opening the first page of someone else's list is written to the audit log.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description Part of the file name */
+                    q?: string;
+                    type?: "image" | "video";
+                    sort?: "uploaded" | "taken";
+                    cursor?: number | null;
+                    limit?: number;
+                };
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AdminItemPage"];
+                    };
+                };
+                /** @description Bad request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Not signed in */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/transfer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Give photos and videos to another person
+         * @description Changes who owns each item. Works for any account. Nothing on disk is copied. The Live Photo video half moves with its photo. Items in the Locked folder or Trash, items already theirs and files they already have are skipped with a reason. Refused as a whole (413) when it would put them over their storage quota.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["TransferRequest"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["TransferResult"];
+                    };
+                };
+                /** @description Bad request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Not signed in */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Over their storage quota */
+                413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": unknown;
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/settings": {
         parameters: {
             query?: never;
@@ -16198,6 +16370,43 @@ export interface components {
             role: "admin" | "user";
             /** @default 7 */
             expiresInDays: number;
+        };
+        AdminItemPage: {
+            items: components["schemas"]["AdminItem"][];
+            /** @description Items matching the filter (Locked folder and Trash never count) */
+            total: number;
+            nextCursor: number | null;
+        };
+        AdminItem: {
+            /** Format: uuid */
+            id: string;
+            filename: string;
+            /** @enum {string} */
+            type: "image" | "video";
+            mimeType: string;
+            sizeBytes: number;
+            /** @description Local time the photo was taken (no time zone) */
+            takenAt: string;
+            uploadedAt: string;
+            durationMs: number | null;
+            isArchived: boolean;
+            isLivePhoto: boolean;
+        };
+        TransferResult: {
+            moved: number;
+            movedIds: string[];
+            /** @description Storage that now counts for the new owner */
+            bytes: number;
+            skipped: {
+                id: string;
+                filename: string | null;
+                reason: string;
+            }[];
+        };
+        TransferRequest: {
+            assetIds: string[];
+            /** Format: uuid */
+            toUserId: string;
         };
         Settings: {
             server: {

@@ -239,10 +239,7 @@ class MonthPill extends StatelessWidget {
       child: Text(
         label,
         maxLines: 1,
-        style: (strong ? t.titleSmall : t.labelLarge)?.copyWith(
-          color: strong ? scheme.onPrimaryContainer : scheme.onSurface,
-          fontWeight: FontWeight.w700,
-        ),
+        style: (strong ? t.titleSmall : t.labelLarge)?.copyWith(color: strong ? scheme.onPrimaryContainer : scheme.onSurface, fontWeight: FontWeight.w700),
       ),
     );
   }

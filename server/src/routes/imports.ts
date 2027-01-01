@@ -17,7 +17,7 @@
 import { createRoute, z } from '@hono/zod-openapi'
 import { and, desc, eq, sql } from 'drizzle-orm'
 import { streamSSE } from 'hono/streaming'
-import { mkdir } from 'node:fs/promises'
+import { mkdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { config } from '../config'
 import { db, schema } from '../db'
@@ -219,6 +219,7 @@ importRoutes.openapi(createRoute({
   if (isRunning(s)) return c.json(snapshot(s), 200)
   if (s.status === 'done') fail(409, 'ALREADY_DONE', 'This import has already finished.')
   if (!archivesOf(s).length) fail(409, 'NO_ARCHIVES', 'Add at least one archive before starting the import.')
+  if (archivesOf(s).some((x) => x.removed)) fail(409, 'PARTS_REMOVED', PARTS_REMOVED)
   const [row] = await db.update(schema.importSessions)
     .set({ status: 'indexing', phase: 'Queued', error: null, startedAt: s.startedAt ?? new Date(), finishedAt: null, updatedAt: new Date() })
     .where(eq(schema.importSessions.id, s.id)).returning()
@@ -321,13 +322,34 @@ importRoutes.openapi(createRoute({
   })
 })
 
-/** Remove the staged parts of imports nobody ever started (a browser tab closed mid-upload). */
+/** What an import that lost its parts says about it (and what Start answers), so nobody waits for a resume that can't happen. */
+export const PARTS_REMOVED = 'The uploaded parts were removed after 7 days without activity, to free the space. Start a new import and add them again.'
+
+/**
+ * Give back the disk space of imports left alone for `maxAgeMs` (7 days by default):
+ * - never started ("uploading", or "ready" with every part in): the parts and the import go;
+ * - stopped part-way ("failed" or "cancelled"): the parts not read yet go, and the import stays with its
+ *   summary and report, marked so it can't be started again.
+ * Parts read from the server import folder belong to the admin and are never touched.
+ */
 export async function cleanupImports(maxAgeMs = 7 * 24 * 3600_000) {
-  const stale = await db.select().from(schema.importSessions)
-    .where(sql`status = 'uploading' and updated_at < now() - interval '1 millisecond' * ${maxAgeMs}`)
-  for (const s of stale) {
+  const older = sql`coalesce(finished_at, updated_at) < now() - interval '1 millisecond' * ${maxAgeMs}`
+  const unstarted = await db.select().from(schema.importSessions).where(sql`status in ('uploading', 'ready') and ${older}`)
+  for (const s of unstarted) {
     await dropStagedArchives(s)
     await db.delete(schema.importSessions).where(eq(schema.importSessions.id, s.id))
   }
-  return stale.length
+  let stopped = 0
+  for (const s of await db.select().from(schema.importSessions).where(sql`status in ('failed', 'cancelled') and ${older}`)) {
+    const list = archivesOf(s)
+    const left = list.filter((a) => !a.plain && !a.done && !a.removed)
+    if (!left.length) continue
+    for (const a of left) await rm(a.path, { force: true }).catch(() => {})
+    const archives = list.map((a) => (left.includes(a) ? { ...a, removed: true } : a))
+    const error = s.error ? `${s.error}\n\n${PARTS_REMOVED}` : PARTS_REMOVED
+    // updated_at is left alone on purpose: this is housekeeping, not something the person did.
+    await db.update(schema.importSessions).set({ archives, error: error.slice(0, 4000) }).where(eq(schema.importSessions.id, s.id))
+    stopped++
+  }
+  return { deleted: unstarted.length, freed: stopped }
 }

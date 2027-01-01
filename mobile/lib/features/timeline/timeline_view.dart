@@ -33,6 +33,10 @@ typedef SelAction = ({IconData icon, String label, String action});
 const _share = (icon: Icons.ios_share_rounded, label: 'Share link', action: 'share');
 const _addTo = (icon: Icons.library_add_outlined, label: 'Add to album', action: 'album-add');
 
+/// What can be done with a Duo partner's photos: they are read-only, but can be
+/// kept in my own library (the file is shared, so it takes no extra space).
+const partnerSelectionActions = [(icon: Icons.add_photo_alternate_outlined, label: 'Save to my library', action: 'duo-save')];
+
 /// Selection actions for a view. The floating action bar shows the first
 /// four and the rest under "More", so the order is the priority.
 /// Actions other than bulk ones ('share', 'album-add', 'album-remove') are
@@ -92,6 +96,7 @@ class TimelineView extends ConsumerStatefulWidget {
     this.pickPhotosOnly = false,
     this.header,
     this.headerHeight = 0,
+    this.keepHeaderWhenEmpty = false,
     this.floatingTop = false,
     this.reselectTab,
   });
@@ -124,6 +129,9 @@ class TimelineView extends ConsumerStatefulWidget {
   /// height has to be known up front, like every other row in the grid.
   final Widget? header;
   final double headerHeight;
+
+  /// Show [header] over the empty state too (the Duo tabs must stay reachable).
+  final bool keepHeaderWhenEmpty;
 
   /// Google Photos' top: no bar, just frosted controls floating over the
   /// grid (account and [actions] on the left, the current month in the
@@ -197,6 +205,7 @@ String shortActionLabel(SelAction a) => switch (a.action) {
   'share' => 'Share',
   'album-add' => 'Add to',
   'album-remove' => 'Remove',
+  'duo-save' => 'Save',
   'trash' => 'Delete',
   'delete' => 'Delete',
   'lock' => 'Lock',
@@ -639,6 +648,17 @@ class _TimelineViewState extends ConsumerState<TimelineView> with SingleTickerPr
           onView: router == null ? null : (a) => router.push('/albums/${a.id}'),
         );
         if (album != null && mounted) _clearSelection();
+        return;
+      case 'duo-save':
+        _clearSelection();
+        final messenger = ScaffoldMessenger.of(context);
+        try {
+          final r = await ref.read(apiProvider).postDuoSave(body: DuoSaveRequest(ids: ids.toList()));
+          final n = r.saved.length;
+          messenger.showSnackBar(SnackBar(content: Text(n == 0 ? 'Already in your library' : '${itemCount(n)} saved to your library'), persist: false));
+        } catch (e) {
+          messenger.showSnackBar(SnackBar(content: Text(ApiError.from(e).message)));
+        }
         return;
       case 'album-remove':
         final id = widget.query.albumId;
@@ -1303,6 +1323,13 @@ class _TimelineViewState extends ConsumerState<TimelineView> with SingleTickerPr
       child: CustomScrollView(
         physics: const AlwaysScrollableScrollPhysics(),
         slivers: [
+          if (widget.keepHeaderWhenEmpty && widget.header != null)
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: EdgeInsets.only(top: _topPad),
+                child: SizedBox(height: widget.headerHeight, child: widget.header),
+              ),
+            ),
           SliverFillRemaining(
             hasScrollBody: false,
             child: EmptyState(icon: widget.emptyIcon, title: widget.emptyTitle, message: widget.emptyMessage, action: widget.emptyAction),

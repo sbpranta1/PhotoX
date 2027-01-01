@@ -342,6 +342,9 @@ check('partner items carry ownerId, no favorite leak', pb.status === 200 && pb.d
 const nowMonth = String(tCopyA.takenAt).slice(0, 7)
 const nb = JSON.stringify((await call('GET', `/timeline/bucket?month=${nowMonth}`, { token: T })).data)
 check('a photo we both have shows once', nb.includes(tCopy.data.id) && !nb.includes(mu.data.id), nowMonth)
+const nbMe = JSON.stringify((await call('GET', `/timeline/bucket?month=${nowMonth}&who=mine`, { token: T })).data)
+const nbMom = JSON.stringify((await call('GET', `/timeline/bucket?month=${nowMonth}&who=partner`, { token: T })).data)
+check("the Me tab has my copy, mom's tab has hers: one file, in both libraries", nbMe.includes(tCopy.data.id) && !nbMe.includes(mu.data.id) && nbMom.includes(mu.data.id) && !nbMom.includes(tCopy.data.id), nowMonth)
 const pd = await call('GET', `/assets/${mo.data.id}`, { token: T })
 check('open a partner photo (read-only)', pd.status === 200 && pd.data.owned === false && pd.data.fromPartner === true && pd.data.ownerName === 'Mom', pd.data)
 check("can't change partner photos", (await call('PATCH', `/assets/${mo.data.id}`, { token: T, json: { isFavorite: true } })).status === 404)
@@ -1309,6 +1312,59 @@ console.log('Phase: Create (collages, movies, animations, cinematic photos, remi
   check('an admin can switch the Create tab off', off.status === 200 && off.data.create?.enabled === false)
   check('after which nothing can be made', (await call('POST', '/create/collage', { token: T, json: { assetIds: ids.slice(0, 2) } })).status === 403)
   await call('PATCH', '/admin/settings', { token: T, json: { create: { enabled: true } } })
+}
+
+console.log('Admin: give photos to another person')
+{
+  const pic = (r: number, g: number, b: number) => sharp({ create: { width: 320, height: 240, channels: 3, background: { r, g, b } } }).jpeg().toBuffer()
+  const jh = (name: string) => ({ 'content-type': 'image/jpeg', 'x-filename': name })
+  const dadNew = await call('POST', '/admin/users', { token: T, json: { name: 'Dad', email: 'dad@family.test', password: 'correct horse battery 3', mustChangePassword: false, quotaBytes: null } })
+  const tinyNew = await call('POST', '/admin/users', { token: T, json: { name: 'Tiny', email: 'tiny@family.test', password: 'correct horse battery 4', mustChangePassword: false, quotaBytes: 100 } })
+  check('add two people to give photos to', dadNew.status === 201 && tinyNew.status === 201, [dadNew.data, tinyNew.data])
+  const dadId = dadNew.data.user.id as string, tinyId = tinyNew.data.user.id as string
+  const D = (await call('POST', '/auth/login', { json: { email: 'dad@family.test', password: 'correct horse battery 3', deviceName: 'smoke' } })).data.token as string
+  const [bA, bB, bC, bD] = await Promise.all([pic(1, 2, 3), pic(4, 5, 6), pic(7, 8, 9), pic(10, 11, 12)])
+  const gA = await call('POST', '/assets', { token: U, body: bA, headers: jh('wrong-account-video.jpg') })
+  const gB = await call('POST', '/assets', { token: U, body: bB, headers: jh('both-have-it.jpg') })
+  const gC = await call('POST', '/assets', { token: U, body: bC, headers: jh('in-the-trash.jpg') })
+  const gD = await call('POST', '/assets', { token: T, body: bD, headers: jh('admin-upload.jpg') })
+  const dB = await call('POST', '/assets', { token: D, body: bB, headers: jh('dads-copy.jpg') })
+  for (const [r, t] of [[gA, U], [gB, U], [gC, U], [gD, T], [dB, D]] as const) await waitReady(r.data.id, t)
+  await call('POST', '/assets/bulk', { token: U, json: { ids: [gC.data.id], action: 'trash' } })
+  const momAlbum = await call('POST', '/albums', { token: U, json: { title: 'Mom only' } })
+  await call('POST', `/albums/${momAlbum.data.id}/assets`, { token: U, json: { ids: [gA.data.id] } })
+
+  const list = await call('GET', `/admin/users/${momId}/items?q=wrong-account`, { token: T })
+  const item = list.data.items?.[0]
+  check("an admin finds someone's item by name", list.status === 200 && list.data.total === 1 && item?.id === gA.data.id && item.filename === 'wrong-account-video.jpg', list.data)
+  const allowed = ['id', 'filename', 'type', 'mimeType', 'sizeBytes', 'takenAt', 'uploadedAt', 'durationMs', 'isArchived', 'isLivePhoto']
+  check('...by name, type, size and date only: no thumbnail, place or caption', item && Object.keys(item).every((k) => allowed.includes(k)), item && Object.keys(item))
+  const full = await call('GET', `/admin/users/${momId}/items?limit=200`, { token: T })
+  check('the list leaves out the Trash', full.status === 200 && !full.data.items.some((x: any) => x.id === gC.data.id), full.data.total)
+  check("a non-admin can't list anyone's items", (await call('GET', `/admin/users/${momId}/items`, { token: U })).status === 403)
+  check('opening the list is in the audit log', JSON.stringify((await call('GET', '/admin/audit?action=admin.user.items_listed', { token: T })).data).includes(momId))
+  check("the admin still can't open the photo itself", (await call('GET', `/assets/${gA.data.id}/thumbnail`, { token: T })).status === 404)
+  const toMe = await call('POST', '/admin/transfer', { token: T, json: { assetIds: [gA.data.id], toUserId: me.data.id } })
+  check("...nor move it into their own account to see it", toMe.status === 403 && toMe.data.error?.code === 'NOT_TO_YOURSELF', toMe.data)
+
+  const mv = await call('POST', '/admin/transfer', { token: T, json: { assetIds: [gA.data.id, gB.data.id, gC.data.id, gD.data.id], toUserId: dadId } })
+  const why = (id: string) => mv.data.skipped?.find((s: any) => s.id === id)?.reason
+  check("move mom's and the admin's photos to dad", mv.status === 200 && mv.data.moved === 2 && mv.data.movedIds.includes(gA.data.id) && mv.data.movedIds.includes(gD.data.id), mv.data)
+  check('...a file dad already has stays with mom', why(gB.data.id) === 'They already have this file', mv.data.skipped)
+  check('...an item in the Trash is not moved', why(gC.data.id) === 'In the Trash', mv.data.skipped)
+  const dadSees = await call('GET', `/assets/${gA.data.id}`, { token: D })
+  check('dad owns it now, with its name', dadSees.status === 200 && dadSees.data.owned === true && dadSees.data.originalFilename === 'wrong-account-video.jpg', dadSees.data)
+  check('dad can open the original', (await call('GET', `/assets/${gA.data.id}/original`, { token: D })).data.length === bA.length)
+  check('mom no longer has it', (await call('GET', `/assets/${gA.data.id}`, { token: U })).status === 404)
+  check("...and it left mom's album", (await call('GET', `/albums/${momAlbum.data.id}`, { token: U })).data.assetCount === 0)
+  check('the admin no longer has theirs either', (await call('GET', `/assets/${gD.data.id}`, { token: T })).status === 404)
+  check('moving it again: already theirs', (await call('POST', '/admin/transfer', { token: T, json: { assetIds: [gA.data.id], toUserId: dadId } })).data.skipped?.[0]?.reason === 'Already theirs')
+  const over = await call('POST', '/admin/transfer', { token: T, json: { assetIds: [gA.data.id], toUserId: tinyId } })
+  check('a move that would go over their quota is refused', over.status === 413 && /quota/i.test(over.data?.error?.message ?? JSON.stringify(over.data)), over.data)
+  check('...and nothing moved', (await call('GET', `/assets/${gA.data.id}`, { token: D })).status === 200)
+  check('a non-admin cannot move anything', (await call('POST', '/admin/transfer', { token: U, json: { assetIds: [gB.data.id], toUserId: dadId } })).status === 403)
+  check('an unknown person is a 404', (await call('POST', '/admin/transfer', { token: T, json: { assetIds: [gB.data.id], toUserId: crypto.randomUUID() } })).status === 404)
+  check('the move is in the audit log', JSON.stringify((await call('GET', '/admin/audit?action=admin.assets.transferred', { token: T })).data).includes('dad@family.test'))
 }
 
 console.log(`\n${pass} passed, ${failed} failed`)

@@ -44,14 +44,19 @@ export function viewableSql(s: Scope): SQL {
 export type Who = 'all' | 'mine' | 'partner'
 
 /**
- * The library a person browses (timeline, search, map, memories, duplicates): their own live items plus,
- * with a Duo, the partner's shared items they don't already have. Never trashed, locked or Live Photo motion halves.
+ * The library a person browses (timeline, search, map, memories, duplicates). Never trashed, locked or
+ * Live Photo motion halves.
+ * - 'mine': their own items (the "Me" tab).
+ * - 'partner': everything the Duo partner shares, including files both have: each of them sees it in their
+ *   own library and the file is stored once (the partner's tab, named after them).
+ * - 'all': both, with a file both have listed once (their own copy).
  */
 export function librarySql(s: Scope, who: Who = 'all', includeArchived = false): SQL {
   const a = schema.assets
   const mine = and(eq(a.ownerId, s.uid), isNull(a.deletedAt), eq(a.isLocked, false), includeArchived ? undefined : eq(a.isArchived, false))!
   const theirs = s.partner ? and(partnerShared(s.partner), sql`not ${iHaveIt(s.uid)}`)! : undefined
-  const who1 = who === 'mine' ? mine : who === 'partner' ? (theirs ?? sql`false`) : (theirs ? or(mine, theirs)! : mine)
+  const shared = s.partner ? partnerShared(s.partner) : undefined
+  const who1 = who === 'mine' ? mine : who === 'partner' ? (shared ?? sql`false`) : (theirs ? or(mine, theirs)! : mine)
   // The motion half of a Live Photo belongs to its still, never to a listing of its own (media/live.ts).
   return and(who1, notMotion)!
 }

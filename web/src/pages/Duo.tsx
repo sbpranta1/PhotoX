@@ -9,6 +9,9 @@ import { PageHeader } from '../components/Layout'
 import { Badge, Button, confirm, Empty, Field, PageSpinner, Section, Switch } from '../components/ui'
 
 export const duoKey = ['duo']
+/** First name only, for the Photos tab and filter labels. */
+export const firstName = (name: string) => name.trim().split(/\s+/)[0] || name
+
 export const useDuo = () => useQuery({ queryKey: duoKey, queryFn: () => ok(api.GET('/api/duo')), staleTime: 30_000 })
 const fmtDate = (d: string) => new Date(d + 'T00:00:00').toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' })
 

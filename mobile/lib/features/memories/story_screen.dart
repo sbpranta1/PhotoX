@@ -104,17 +104,20 @@ class _StoryScreenState extends ConsumerState<StoryScreen> with SingleTickerProv
   void _playSource(String id, VideoSource src) {
     final c = src.controller(ref.read(authHeadersProvider), options: VideoPlayerOptions(mixWithOthers: true));
     _video = c;
-    c.initialize().then((_) async {
-      if (!mounted || _video != c) return;
-      await c.setVolume(0);
-      if (!_paused) await c.play();
-      if (mounted && _video == c) setState(() {});
-    }, onError: (_) {
-      final f = src.fallback;
-      if (!mounted || _video != c || f == null) return;
-      _dropVideo();
-      _playSource(id, f);
-    });
+    c.initialize().then(
+      (_) async {
+        if (!mounted || _video != c) return;
+        await c.setVolume(0);
+        if (!_paused) await c.play();
+        if (mounted && _video == c) setState(() {});
+      },
+      onError: (_) {
+        final f = src.fallback;
+        if (!mounted || _video != c || f == null) return;
+        _dropVideo();
+        _playSource(id, f);
+      },
+    );
   }
 
   void _dropVideo() {

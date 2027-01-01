@@ -13,27 +13,26 @@ import { PageHeader } from '../components/Layout'
 import { Badge, Button, confirm, Empty, Field, Input, Modal, PageSpinner } from '../components/ui'
 import { ShareDialog } from '../components/ShareDialog'
 import { MemoriesStrip } from '../components/Memories'
-import { useDuo } from './Duo'
+import { firstName, useDuo } from './Duo'
 
-/** Both / Mine / Partner's switch, shown only while a Duo is active. Kept in the URL (?who=). */
+/** The Me / partner tabs on Photos, shown only while a Duo is active. Kept in the URL (?who=partner); Me is the default. */
 export function useWho() {
   const duo = useDuo().data?.duo
   const [params, setParams] = useSearchParams()
   const active = duo?.status === 'active'
-  const raw = params.get('who')
-  const who: Who = active && (raw === 'mine' || raw === 'partner') ? raw : 'all'
-  const setWho = (w: Who) => { const p = new URLSearchParams(params); w === 'all' ? p.delete('who') : p.set('who', w); setParams(p, { replace: true }) }
+  const who: Who = !active ? 'all' : params.get('who') === 'partner' ? 'partner' : 'mine'
+  const setWho = (w: Who) => { const p = new URLSearchParams(params); w === 'partner' ? p.set('who', w) : p.delete('who'); setParams(p, { replace: true }) }
   return { who, setWho, partner: active ? duo!.partner : null }
 }
 
 export function WhoFilter({ who, setWho, partner }: ReturnType<typeof useWho>) {
   if (!partner) return null
-  const opts: { id: Who; label: string }[] = [{ id: 'all', label: 'Both' }, { id: 'mine', label: 'Mine' }, { id: 'partner', label: `${partner.name.split(' ')[0]}'s` }]
+  const opts: { id: Who; label: string }[] = [{ id: 'mine', label: 'Me' }, { id: 'partner', label: firstName(partner.name) }]
   return (
-    <div className="inline-flex rounded-full border border-zinc-300 p-0.5 text-sm dark:border-zinc-700" role="radiogroup" aria-label="Whose photos">
+    <div className="flex gap-6 border-b border-zinc-200 px-4 sm:px-6 dark:border-zinc-800" role="tablist" aria-label="Whose photos">
       {opts.map((o) => (
-        <button key={o.id} role="radio" aria-checked={who === o.id} onClick={() => setWho(o.id)}
-          className={cx('rounded-full px-3 py-1 transition', who === o.id ? 'bg-brand-600 text-white dark:bg-brand-500 dark:text-zinc-950' : 'text-zinc-600 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800')}>{o.label}</button>
+        <button key={o.id} role="tab" aria-selected={who === o.id} onClick={() => setWho(o.id)}
+          className={cx('-mb-px border-b-2 px-1 pb-2.5 pt-3 text-sm font-medium transition', who === o.id ? 'border-brand-600 text-brand-700 dark:border-brand-400 dark:text-brand-300' : 'border-transparent text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200')}>{o.label}</button>
       ))}
     </div>
   )
@@ -44,7 +43,7 @@ export function PhotosPage() {
   const uploads = useUploads()
   const w = useWho()
   return (
-    <Timeline view="timeline" who={w.who} header={<>{w.partner && <div className="flex justify-end px-4 pt-3 sm:px-6"><WhoFilter {...w} /></div>}{w.who !== 'partner' && <MemoriesStrip />}</>} empty={w.who === 'partner' ? <Empty icon={<Users className="size-10" />} title={`Nothing from ${w.partner?.name} yet`}>Photos they back up show here.</Empty> : 
+    <Timeline key={w.who} view="timeline" who={w.who} header={<>{w.partner && <WhoFilter {...w} />}{w.who !== 'partner' && <MemoriesStrip />}</>} empty={w.who === 'partner' ? <Empty icon={<Users className="size-10" />} title={`Nothing from ${firstName(w.partner?.name ?? '')} yet`}>Photos they back up show here.</Empty> :
       <Empty icon={<Images className="size-10" />} title="Your library is empty">
         <p>Upload photos and videos, or drag a whole folder onto this window.</p>
         <Button variant="primary" className="mt-5" onClick={() => fileRef.current?.click()}><Upload className="size-4" />Upload photos</Button>

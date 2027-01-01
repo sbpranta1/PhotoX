@@ -1,6 +1,6 @@
 {
  "version": 1,
- "effective": "2026-12-27",
+ "effective": "2027-01-01",
  "publisher": {
   "name": "the PhotoX developer",
   "contact": ""
@@ -76,6 +76,9 @@
      "blocks": [
       {
        "p": "Data is used only to provide PhotoX to you: to store, show, search, organise, edit and share your photos and videos as you ask; to keep your account secure; and to let the operator run, troubleshoot and back up the server. It is not used for advertising, profiling or training AI models, and it is not sold or rented to anyone."
+      },
+      {
+       "p": "The operator can move photos and videos from one account to another on the server, for example pictures a child took on a parent's phone. To do this they see only file names, types, dates and sizes, never the photos or videos themselves. They can't move anyone's items into their own account, and every move is recorded in the server's audit log."
       }
      ]
     },

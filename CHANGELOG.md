@@ -16,7 +16,11 @@ The phone app grows up: automatic backup of the camera roll, a Google Photos-sty
 
 ### Changed
 - **New navigation in the phone app**: a floating frosted pill with Photos, Collections and Create, and a separate round search button. **Collections** holds Favorites, Places, Shared links, Archive, Locked folder, Trash, People and albums; **Create** starts a new album (collage, highlight video, animation and more are marked "coming soon").
-- **Grid**: 2 px gaps, 4 columns by default (scales with screen width), square tiles with 2x2 highlight tiles for videos and favorites, a month pill on the fast-scroll handle, and taller memory cards with big titles.
+- **Grid**: 2 px gaps, 4 columns by default (scales with screen width), square tiles with 2x2 highlight tiles for videos and favorites, a month pill on the fast-scroll handle, and taller memory cards with big titles that scroll edge to edge.
+- **Photos top, Google style**: no title bar any more. Photos run under the status bar with frosted controls floating over them: your avatar and backup status on the left, the month you are looking at in the middle, and a ••• grid menu on the right. **Tap the month** (or a month title in the grid) to select every photo of that month; tap again to unselect. Tapping the Photos tab again scrolls to the top.
+- **Grid menu** (•••): **Show dates** (a header per day; off by default, so a day with one photo no longer leaves a mostly empty row), **Feature photos** (the 2x2 tiles), and the layout: Large, Comfortable, Compact or Months. Remembered on the device and used by every photo grid.
+- **Selection mode**: a floating "N selected" pill with a close button at the top (with the month select-all next to it), and a frosted action bar in place of the nav with Share, Add to, Delete, Favorite and More. Selected photos shrink only slightly with a blue check, so the grid stays dense.
+- The nav pill is more see-through, and the current tab gets a blue tint.
 - **Type**: SF Pro on iPhone, tuned Inter on Android, with tighter large headlines.
 
 ### Upgrade notes

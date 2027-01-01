@@ -48,7 +48,7 @@ class FloatingNavBar extends StatelessWidget {
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
               Flexible(
-                child: _Glass(
+                child: GlassSurface(
                   radius: height / 2,
                   child: Padding(
                     padding: const EdgeInsets.all(_inset),
@@ -82,11 +82,17 @@ class FloatingNavBar extends StatelessWidget {
   }
 }
 
-/// Frosted, softly shadowed shape shared by the pill and the search button.
-class _Glass extends StatelessWidget {
-  const _Glass({required this.radius, required this.child});
+/// Frosted, softly shadowed shape: the nav pill, the search button and the
+/// timeline's floating month pill, menu button and selection bars.
+///
+/// Translucent enough that photos stay visible through it (Google Photos'
+/// glass), with a hairline edge and a faint top light so it still reads as a
+/// surface over a busy grid.
+class GlassSurface extends StatelessWidget {
+  const GlassSurface({super.key, required this.radius, required this.child, this.shadow = true});
   final double radius;
   final Widget child;
+  final bool shadow;
 
   @override
   Widget build(BuildContext context) {
@@ -96,28 +102,29 @@ class _Glass extends StatelessWidget {
     return DecoratedBox(
       decoration: BoxDecoration(
         borderRadius: shape,
-        boxShadow: [
-          BoxShadow(color: Colors.black.withValues(alpha: dark ? 0.5 : 0.16), blurRadius: 28, offset: const Offset(0, 10)),
-          BoxShadow(color: Colors.black.withValues(alpha: dark ? 0.25 : 0.05), blurRadius: 3, offset: const Offset(0, 1)),
-        ],
+        boxShadow: shadow
+            ? [
+                BoxShadow(color: Colors.black.withValues(alpha: dark ? 0.35 : 0.12), blurRadius: 24, offset: const Offset(0, 8)),
+                BoxShadow(color: Colors.black.withValues(alpha: dark ? 0.2 : 0.04), blurRadius: 2, offset: const Offset(0, 1)),
+              ]
+            : null,
       ),
       child: ClipRRect(
         borderRadius: shape,
         child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+          filter: ImageFilter.blur(sigmaX: 30, sigmaY: 30),
           child: DecoratedBox(
             decoration: BoxDecoration(
               borderRadius: shape,
-              // A faint top-lit gradient and a hairline edge make it read as glass.
               gradient: LinearGradient(
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
                 colors: [
-                  Color.alphaBlend(Colors.white.withValues(alpha: dark ? 0.06 : 0.5), scheme.surfaceContainerHigh).withValues(alpha: dark ? 0.82 : 0.86),
-                  scheme.surfaceContainerHigh.withValues(alpha: dark ? 0.86 : 0.9),
+                  Color.alphaBlend(Colors.white.withValues(alpha: dark ? 0.08 : 0.45), scheme.surfaceContainerHigh).withValues(alpha: dark ? 0.6 : 0.68),
+                  scheme.surfaceContainerHigh.withValues(alpha: dark ? 0.66 : 0.74),
                 ],
               ),
-              border: Border.all(color: (dark ? Colors.white : Colors.black).withValues(alpha: dark ? 0.1 : 0.06)),
+              border: Border.all(color: (dark ? Colors.white : Colors.black).withValues(alpha: dark ? 0.12 : 0.06), width: 0.8),
             ),
             child: child,
           ),
@@ -138,7 +145,10 @@ class _Tab extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
     final duration = reduceMotion ? Duration.zero : const Duration(milliseconds: 260);
-    final fg = selected ? scheme.onSecondaryContainer : scheme.onSurfaceVariant;
+    final dark = scheme.brightness == Brightness.dark;
+    // Google's tint: the brand colour, faint enough for the glass to show through.
+    final capsule = scheme.primary.withValues(alpha: dark ? 0.26 : 0.16);
+    final fg = selected ? (dark ? Color.lerp(scheme.primary, Colors.white, 0.25)! : scheme.primary) : scheme.onSurface.withValues(alpha: 0.78);
     return Semantics(
       selected: selected,
       button: true,
@@ -150,10 +160,10 @@ class _Tab extends StatelessWidget {
         child: AnimatedContainer(
           duration: duration,
           curve: Curves.easeOutCubic,
-          padding: EdgeInsets.symmetric(horizontal: selected ? 18 : 16),
+          padding: EdgeInsets.symmetric(horizontal: selected ? 18 : 17),
           decoration: ShapeDecoration(
             shape: const StadiumBorder(),
-            color: selected ? scheme.secondaryContainer : scheme.secondaryContainer.withValues(alpha: 0),
+            color: selected ? capsule : capsule.withValues(alpha: 0),
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
@@ -203,7 +213,7 @@ class _SearchButton extends StatelessWidget {
       excludeSemantics: true,
       child: SizedBox.square(
         dimension: FloatingNavBar.height,
-        child: _Glass(
+        child: GlassSurface(
           radius: FloatingNavBar.height / 2,
           child: Material(
             type: MaterialType.transparency,

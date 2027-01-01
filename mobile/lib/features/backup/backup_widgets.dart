@@ -46,7 +46,10 @@ String formatCount(int n) => _n(n);
 /// The backup status in the Photos header: a glass pill that says
 /// "Backing up · 42" while it works and folds into a cloud icon when idle.
 class BackupStatusButton extends ConsumerWidget {
-  const BackupStatusButton({super.key});
+  const BackupStatusButton({super.key, this.flat = false});
+
+  /// No fill of its own, for sitting inside a glass pill.
+  final bool flat;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -68,7 +71,7 @@ class BackupStatusButton extends ConsumerWidget {
       button: true,
       label: '${d.title}. ${d.detail}',
       child: Material(
-        color: scheme.surfaceContainerHighest.withValues(alpha: 0.55),
+        color: flat ? Colors.transparent : scheme.surfaceContainerHighest.withValues(alpha: 0.55),
         shape: const StadiumBorder(),
         clipBehavior: Clip.antiAlias,
         child: InkWell(

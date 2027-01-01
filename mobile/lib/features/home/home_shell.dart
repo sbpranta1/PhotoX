@@ -16,6 +16,7 @@ import '../legal/legal_links.dart';
 import '../security/app_lock.dart';
 import '../security/delete_account.dart';
 import '../timeline/autoplay.dart';
+import 'shell_signals.dart';
 
 const _dests = [
   FloatingNavItem(label: 'Photos', icon: Icons.photo_outlined, selectedIcon: Icons.photo_rounded),
@@ -32,8 +33,12 @@ class HomeShell extends ConsumerWidget {
   const HomeShell({super.key, required this.shell});
   final StatefulNavigationShell shell;
 
-  void _select(int i) {
-    if (i != shell.currentIndex) HapticFeedback.selectionClick();
+  void _select(WidgetRef ref, int i) {
+    if (i != shell.currentIndex) {
+      HapticFeedback.selectionClick();
+    } else {
+      ref.read(tabReselectProvider.notifier).reselect(i);
+    }
     shell.goBranch(i, initialLocation: i == shell.currentIndex);
   }
 
@@ -49,7 +54,7 @@ class HomeShell extends ConsumerWidget {
           children: [
             NavigationRail(
               selectedIndex: shell.currentIndex,
-              onDestinationSelected: _select,
+              onDestinationSelected: (i) => _select(ref, i),
               leading: Padding(
                 padding: const EdgeInsets.symmetric(vertical: Px.s4),
                 child: Column(
@@ -77,10 +82,26 @@ class HomeShell extends ConsumerWidget {
         ),
       );
     }
+    final hidden = ref.watch(navHiddenProvider.select((s) => s.isNotEmpty));
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
     return Scaffold(
       extendBody: true,
       body: shell,
-      bottomNavigationBar: FloatingNavBar(items: _dests, selectedIndex: shell.currentIndex, onSelected: _select, onSearch: () => _openSearch(context)),
+      // Slides away (but keeps its slot, so the grid's bottom padding and
+      // scroll position do not move) while a selection bar takes its place.
+      bottomNavigationBar: IgnorePointer(
+        ignoring: hidden,
+        child: AnimatedSlide(
+          offset: hidden ? const Offset(0, 1.4) : Offset.zero,
+          duration: reduceMotion ? Duration.zero : Px.medium,
+          curve: Px.emphasized,
+          child: AnimatedOpacity(
+            opacity: hidden ? 0 : 1,
+            duration: reduceMotion ? Duration.zero : Px.fast,
+            child: FloatingNavBar(items: _dests, selectedIndex: shell.currentIndex, onSelected: (i) => _select(ref, i), onSearch: () => _openSearch(context)),
+          ),
+        ),
+      ),
     );
   }
 }

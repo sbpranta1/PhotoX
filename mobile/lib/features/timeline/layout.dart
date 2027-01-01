@@ -99,6 +99,19 @@ class ZoomLevel {
   final bool days;
   final String label;
   final bool features;
+
+  /// This level with the grid preferences applied: day headers and feature
+  /// tiles only where the level allows them in the first place.
+  ZoomLevel withPrefs({required bool days, required bool features}) =>
+      ZoomLevel(cols, days: this.days && days, label: label, features: this.features && features);
+
+  // Compared by value so a level rebuilt from preferences still hits the
+  // per-month layout cache.
+  @override
+  bool operator ==(Object other) => other is ZoomLevel && other.cols == cols && other.days == days && other.features == features && other.label == label;
+
+  @override
+  int get hashCode => Object.hash(cols, days, features, label);
 }
 
 const zoomLevels = [
@@ -336,7 +349,7 @@ class TimelineLayout {
         part = [TimelineItem.placeholder(b.month, estimateMonth(b.count.toInt(), width, zoom, gap: gap), i)];
       } else {
         final hit = cache?._m[b.month];
-        if (hit != null && identical(hit.assets, loaded) && hit.width == width && identical(hit.zoom, zoom) && hit.gap == gap) {
+        if (hit != null && identical(hit.assets, loaded) && hit.width == width && hit.zoom == zoom && hit.gap == gap) {
           if (hit.monthIndex != i || hit.firstGlobal != flat.length) {
             final delta = flat.length - hit.firstGlobal;
             hit.items = [for (final it in hit.items) it.moved(i, delta)];

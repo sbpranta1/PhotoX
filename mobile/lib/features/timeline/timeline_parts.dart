@@ -93,30 +93,87 @@ class EmptyState extends StatelessWidget {
   }
 }
 
+/// A month's title in the grid. Tapping it selects (or unselects) the whole
+/// month, in or out of selection mode; the check shows while selecting.
 class MonthHeader extends StatelessWidget {
-  const MonthHeader({super.key, required this.title, this.trailing});
+  const MonthHeader({super.key, required this.title, this.trailing, this.selecting = false, this.allSelected = false, this.onToggle});
   final String title;
   final Widget? trailing;
+  final bool selecting;
+  final bool allSelected;
+  final VoidCallback? onToggle;
 
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(Px.s4, Px.s5, Px.s3, Px.s2),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.end,
-        children: [
-          Expanded(
-            child: Text(
-              title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: t.titleLarge?.copyWith(fontWeight: FontWeight.w700, letterSpacing: -0.3),
+    final scheme = Theme.of(context).colorScheme;
+    // The row has a fixed extent (monthHeaderExtent), so the text may only grow so far.
+    return MediaQuery.withClampedTextScaling(
+      maxScaleFactor: 1.2,
+      child: Semantics(
+        button: onToggle != null,
+        hint: onToggle == null ? null : (allSelected ? 'Unselect this month' : 'Select all of this month'),
+        child: InkWell(
+          onTap: onToggle,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(Px.s4, Px.s5, Px.s3, Px.s2),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                AnimatedSize(
+                  duration: Px.fast,
+                  curve: Px.emphasized,
+                  child: selecting
+                      ? Padding(
+                          padding: const EdgeInsets.only(right: Px.s2, bottom: 3),
+                          child: SelectCheck(selected: allSelected, size: 22, onSurface: true),
+                        )
+                      : const SizedBox.shrink(),
+                ),
+                Flexible(
+                  child: Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: t.titleLarge?.copyWith(fontWeight: FontWeight.w700, letterSpacing: -0.3, color: scheme.onSurface),
+                  ),
+                ),
+                const Spacer(),
+                ?trailing,
+              ],
             ),
           ),
-          ?trailing,
-        ],
+        ),
       ),
+    );
+  }
+}
+
+/// The round selection mark: a filled brand-colour circle with a white tick
+/// when selected, a thin ring when not. [onSurface] draws the empty ring for
+/// plain backgrounds (headers) instead of over a photo.
+class SelectCheck extends StatelessWidget {
+  const SelectCheck({super.key, required this.selected, this.size = 22, this.onSurface = false});
+  final bool selected;
+  final double size;
+  final bool onSurface;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final ring = onSurface ? scheme.onSurfaceVariant.withValues(alpha: 0.7) : Colors.white;
+    return AnimatedContainer(
+      duration: Px.fast,
+      curve: Px.emphasized,
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        color: selected ? scheme.primary : (onSurface ? Colors.transparent : Colors.black.withValues(alpha: 0.18)),
+        border: Border.all(color: selected ? (onSurface ? scheme.primary : Colors.white) : ring, width: selected ? 1.6 : 1.8),
+        boxShadow: onSurface ? null : const [BoxShadow(color: Color(0x33000000), blurRadius: 4)],
+      ),
+      child: selected ? Icon(Icons.check_rounded, size: size * 0.68, color: scheme.onPrimary) : null,
     );
   }
 }
@@ -132,36 +189,35 @@ class DayHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
     final scheme = Theme.of(context).colorScheme;
-    return InkWell(
-      onTap: selecting ? onToggle : null,
-      onLongPress: onToggle,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: Px.s4),
-        child: Row(
-          children: [
-            AnimatedSize(
-              duration: Px.fast,
-              curve: Px.emphasized,
-              child: selecting
-                  ? Padding(
-                      padding: const EdgeInsets.only(right: Px.s2),
-                      child: Icon(
-                        allSelected ? Icons.check_circle_rounded : Icons.radio_button_unchecked_rounded,
-                        size: 20,
-                        color: allSelected ? scheme.primary : scheme.onSurfaceVariant,
-                      ),
-                    )
-                  : const SizedBox.shrink(),
-            ),
-            Expanded(
-              child: Text(
-                title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: t.titleSmall?.copyWith(fontWeight: FontWeight.w600, color: scheme.onSurface.withValues(alpha: 0.85)),
+    return MediaQuery.withClampedTextScaling(
+      maxScaleFactor: 1.2,
+      child: InkWell(
+        onTap: selecting ? onToggle : null,
+        onLongPress: onToggle,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: Px.s4),
+          child: Row(
+            children: [
+              AnimatedSize(
+                duration: Px.fast,
+                curve: Px.emphasized,
+                child: selecting
+                    ? Padding(
+                        padding: const EdgeInsets.only(right: Px.s2),
+                        child: SelectCheck(selected: allSelected, size: 20, onSurface: true),
+                      )
+                    : const SizedBox.shrink(),
               ),
-            ),
-          ],
+              Expanded(
+                child: Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: t.titleSmall?.copyWith(fontWeight: FontWeight.w600, color: scheme.onSurface.withValues(alpha: 0.85)),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -295,7 +351,8 @@ class _TimelineSkeletonState extends State<TimelineSkeleton> with SingleTickerPr
 }
 
 /// One grid tile: thumbhash, fading thumbnail, badges, and the Google Photos
-/// selection treatment (tile shrinks into a rounded card with a check).
+/// selection treatment (the photo insets a little into a rounded card with a
+/// filled check, so a selected grid stays dense).
 class TimelineTile extends ConsumerWidget {
   const TimelineTile({
     super.key,
@@ -329,6 +386,7 @@ class TimelineTile extends ConsumerWidget {
     const shadow = [Shadow(color: Colors.black54, blurRadius: 6)];
     final badge = Theme.of(context).textTheme.labelSmall?.copyWith(color: Colors.white, fontWeight: FontWeight.w600, shadows: shadow);
     final check = small ? 18.0 : 22.0;
+    final inset = selected ? (small ? 4.0 : 7.0) : 0.0;
     // Big tiles play a few silent seconds (not while picking items).
     final clip = feature && !selecting ? autoplayClipId(a) : null;
     return Semantics(
@@ -342,18 +400,18 @@ class TimelineTile extends ConsumerWidget {
       child: GestureDetector(
         onTap: onTap,
         child: ColoredBox(
-          color: selected ? scheme.primaryContainer.withValues(alpha: 0.35) : Colors.transparent,
+          color: selected ? scheme.primary.withValues(alpha: 0.10) : Colors.transparent,
           child: Stack(
             fit: StackFit.expand,
             children: [
               AnimatedPadding(
                 duration: Px.fast,
                 curve: Px.emphasized,
-                padding: EdgeInsets.all(selected ? (small ? 6 : 10) : 0),
+                padding: EdgeInsets.all(inset),
                 child: AnimatedContainer(
                   duration: Px.fast,
                   clipBehavior: Clip.antiAlias,
-                  decoration: BoxDecoration(borderRadius: BorderRadius.circular(selected ? Px.rSm : 0)),
+                  decoration: BoxDecoration(borderRadius: BorderRadius.circular(selected ? (small ? 8 : 12) : 0)),
                   child: Stack(
                     fit: StackFit.expand,
                     children: [
@@ -395,19 +453,9 @@ class TimelineTile extends ConsumerWidget {
                 ),
               if (selecting)
                 Positioned(
-                  top: 6,
-                  left: 6,
-                  child: AnimatedSwitcher(
-                    duration: Px.fast,
-                    transitionBuilder: (c, an) => ScaleTransition(scale: an, child: c),
-                    child: selected
-                        ? DecoratedBox(
-                            key: const ValueKey(1),
-                            decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle),
-                            child: Icon(Icons.check_circle_rounded, size: check, color: scheme.primary),
-                          )
-                        : Icon(Icons.radio_button_unchecked_rounded, key: const ValueKey(0), size: check, color: Colors.white, shadows: shadow),
-                  ),
+                  top: small ? 4 : 6,
+                  left: small ? 4 : 6,
+                  child: SelectCheck(selected: selected, size: check),
                 ),
             ],
           ),

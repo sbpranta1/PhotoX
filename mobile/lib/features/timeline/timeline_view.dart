@@ -12,11 +12,13 @@ import '../../api/api_error.dart';
 import '../../api/models.g.dart';
 import '../../core/format.dart';
 import '../../core/theme.dart';
+import '../../widgets/floating_nav.dart';
 import '../../widgets/logo.dart';
 import '../../widgets/px_image.dart';
 import '../albums/album_picker.dart';
 import '../albums/albums_controller.dart';
 import '../home/home_shell.dart';
+import '../home/shell_signals.dart';
 import '../sharing/share_link_sheet.dart';
 import '../viewer/viewer_screen.dart';
 import 'layout.dart';
@@ -30,8 +32,8 @@ typedef SelAction = ({IconData icon, String label, String action});
 const _share = (icon: Icons.ios_share_rounded, label: 'Share link', action: 'share');
 const _addTo = (icon: Icons.library_add_outlined, label: 'Add to album', action: 'album-add');
 
-/// Selection actions for a view. Narrow screens show the first three as
-/// icons and the rest in a "More" menu, so the order is the priority.
+/// Selection actions for a view. The floating action bar shows the first
+/// four and the rest under "More", so the order is the priority.
 /// Actions other than bulk ones ('share', 'album-add', 'album-remove') are
 /// handled by the timeline itself.
 List<SelAction> selectionActionsFor(String view, {bool canEdit = true}) => switch (view) {
@@ -86,6 +88,8 @@ class TimelineView extends ConsumerStatefulWidget {
     this.pick,
     this.header,
     this.headerHeight = 0,
+    this.floatingTop = false,
+    this.reselectTab,
   });
 
   final TimelineQuery query;
@@ -109,18 +113,63 @@ class TimelineView extends ConsumerStatefulWidget {
   final Widget? header;
   final double headerHeight;
 
+  /// Google Photos' top: no bar, just frosted controls floating over the
+  /// grid (account and [actions] on the left, the current month in the
+  /// middle, the grid menu on the right). Used by the Photos tab.
+  final bool floatingTop;
+
+  /// Tapping this bottom-nav tab again scrolls the grid back to the top.
+  final int? reselectTab;
+
   @override
   ConsumerState<TimelineView> createState() => _TimelineViewState();
 }
 
 const _barH = 60.0;
 const _zoomPref = 'px.zoom';
+const _daysPref = 'px.grid.days';
+const _featuresPref = 'px.grid.features';
+
+/// Height of the floating pills (month, menu, selection) at the top.
+const _pillH = 44.0;
+
+/// Height of the floating selection action bar; the nav's height, so the
+/// grid's bottom padding is the same whichever of the two is showing.
+const _actionBarH = FloatingNavBar.height;
+
+/// The ids a month select-all covers.
+Set<String> monthSelectionIds(List<TimelineAsset> assets) => {for (final a in assets) a.id};
+
+/// [ids] added to [selected], or taken out when all of them are in it already.
+Set<String> toggleAll(Set<String> selected, Set<String> ids) => selected.containsAll(ids) ? selected.difference(ids) : {...selected, ...ids};
+
+/// Short labels for the action bar, where a long one would not fit under its icon.
+String shortActionLabel(SelAction a) => switch (a.action) {
+  'share' => 'Share',
+  'album-add' => 'Add to',
+  'album-remove' => 'Remove',
+  'trash' => 'Delete',
+  'delete' => 'Delete',
+  'lock' => 'Lock',
+  'unlock' => 'Unlock',
+  _ => a.label,
+};
 
 class _TimelineViewState extends ConsumerState<TimelineView> with SingleTickerProviderStateMixin {
   final _scroll = ScrollController();
   final _barShown = ValueNotifier(true);
+  // Bumped after a new layout, so the month pill (built before the grid lays
+  // out) catches up without waiting for a scroll.
+  final _layoutTick = ValueNotifier(0);
   double _barDrift = 0;
   int _zoom = defaultZoom;
+  // Grid preferences (the ••• menu). Dates off by default: Google's month
+  // grid, where a day with one photo does not leave a mostly empty row.
+  bool _showDays = false;
+  bool _features = true;
+  ZoomLevel get _level => zoomLevels[_zoom].withPrefs(days: _showDays, features: _features);
+  bool _navHidden = false;
+  late final NavHidden _nav;
   late final _zoomFx = AnimationController(vsync: this, duration: Px.medium, value: 1);
 
   TimelineLayout? _layout;
@@ -163,34 +212,54 @@ class _TimelineViewState extends ConsumerState<TimelineView> with SingleTickerPr
   @override
   void initState() {
     super.initState();
+    _nav = ref.read(navHiddenProvider.notifier);
     SharedPreferences.getInstance()
         .then((p) {
-          final z = p.getInt(_zoomPref);
-          if (z != null && mounted && z != _zoom) setState(() => _zoom = z.clamp(0, zoomLevels.length - 1));
+          if (!mounted) return;
+          final z = p.getInt(_zoomPref)?.clamp(0, zoomLevels.length - 1);
+          final days = p.getBool(_daysPref) ?? _showDays;
+          final features = p.getBool(_featuresPref) ?? _features;
+          if ((z != null && z != _zoom) || days != _showDays || features != _features) {
+            setState(() {
+              _zoom = z ?? _zoom;
+              _showDays = days;
+              _features = features;
+            });
+          }
         })
         .catchError((_) {});
   }
 
   @override
   void dispose() {
+    if (_navHidden) {
+      // Not during unmount itself: providers may not change mid-build.
+      final nav = _nav, owner = this;
+      Future.microtask(() {
+        try {
+          nav.set(owner, false);
+        } catch (_) {}
+      });
+    }
     _autoScroll?.cancel();
     _zoomFx.dispose();
     _scroll.dispose();
     _barShown.dispose();
+    _layoutTick.dispose();
     super.dispose();
   }
 
   // ---- Layout and anchoring ---------------------------------------------
 
   TimelineLayout _ensureLayout(TimelineData d, double width) {
-    final key = (width, _zoom, _topPad, _bottomPad, widget.headerHeight);
+    final key = (width, _zoom, _showDays, _features, _topPad, _bottomPad, widget.headerHeight);
     final cur = _layout;
     if (cur != null && key == _layoutKey && identical(d, _layoutData)) return cur;
     final next = TimelineLayout.build(
       buckets: d.buckets,
       months: d.months,
       width: width,
-      zoom: zoomLevels[_zoom],
+      zoom: _level,
       top: _topPad + widget.headerHeight,
       bottom: _bottomPad,
       gap: Px.gridGap,
@@ -204,6 +273,9 @@ class _TimelineViewState extends ConsumerState<TimelineView> with SingleTickerPr
         if (next.items[i].kind == ItemKind.placeholder) 'ph-${next.items[i].month}': i,
     };
     _marks = _yearMarks(next);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _layoutTick.value++;
+    });
     _dragLast = null; // Indices moved; let the next drag update re-apply.
     final focal = _pendingFocal ?? 0;
     _pendingFocal = null;
@@ -263,6 +335,25 @@ class _TimelineViewState extends ConsumerState<TimelineView> with SingleTickerPr
     });
     _zoomFx.forward(from: 0);
     SharedPreferences.getInstance().then((p) => p.setInt(_zoomPref, z)).catchError((_) => false);
+  }
+
+  void _setZoom(int z) {
+    if (z != _zoom) _stepZoom(z - _zoom);
+  }
+
+  void _setGridPref({bool? days, bool? features}) {
+    HapticFeedback.selectionClick();
+    setState(() {
+      _showDays = days ?? _showDays;
+      _features = features ?? _features;
+    });
+    _zoomFx.forward(from: 0);
+    SharedPreferences.getInstance()
+        .then((p) async {
+          if (days != null) await p.setBool(_daysPref, days);
+          if (features != null) await p.setBool(_featuresPref, features);
+        })
+        .catchError((_) {});
   }
 
   bool get _zoomCooling => DateTime.now().difference(_lastZoom) < const Duration(milliseconds: 220);
@@ -416,7 +507,42 @@ class _TimelineViewState extends ConsumerState<TimelineView> with SingleTickerPr
     final (from, to) = l.dayRange(dayItem);
     final ids = {for (var i = from; i < to; i++) ...l.items[i].assets.map((a) => a.id)};
     HapticFeedback.selectionClick();
-    setState(() => _selected = _selected.containsAll(ids) ? _selected.difference(ids) : {..._selected, ...ids});
+    setState(() => _selected = toggleAll(_selected, ids));
+  }
+
+  /// Month under the top controls (an index into monthKeys), 0 above the first.
+  int _monthInView(TimelineLayout l) {
+    if (l.monthKeys.isEmpty) return -1;
+    final y = (_scroll.hasClients ? _scroll.offset : 0.0) + _topPad + 1;
+    return l.monthAt(y).clamp(0, l.monthKeys.length - 1);
+  }
+
+  /// Every photo of month [m] is selected (and there is at least one).
+  bool _monthSelected(TimelineLayout l, int m) {
+    if (!_selecting || m < 0 || m >= l.monthKeys.length) return false;
+    final assets = ref.read(timelineProvider(widget.query)).value?.months[l.monthKeys[m]];
+    return assets != null && assets.isNotEmpty && assets.every((a) => _selected.contains(a.id));
+  }
+
+  /// Selects the whole month (loading it first when needed), or unselects it
+  /// when it already is. Starts selection mode from the grid, like Google's.
+  Future<void> _toggleMonth(String month) async {
+    var assets = ref.read(timelineProvider(widget.query)).value?.months[month];
+    if (assets == null) {
+      try {
+        await _ctrl.loadMonth(month);
+      } catch (_) {}
+      if (!mounted) return;
+      assets = ref.read(timelineProvider(widget.query)).value?.months[month];
+      if (assets == null) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Couldn't load this month. Try again.")));
+        return;
+      }
+    }
+    if (assets.isEmpty) return;
+    final ids = monthSelectionIds(assets);
+    HapticFeedback.selectionClick();
+    setState(() => _selected = toggleAll(_selected, ids));
   }
 
   Future<void> _run(SelAction a) async {
@@ -529,6 +655,17 @@ class _TimelineViewState extends ConsumerState<TimelineView> with SingleTickerPr
     final wide = media.size.width >= 840;
     _topPad = media.padding.top + _barH;
     _bottomPad = media.padding.bottom + Px.s4;
+    final actionBar = _selecting && !_picking;
+    // Room for the action bar where no nav reserves it (pushed screens, tablets).
+    if (actionBar) _bottomPad = math.max(_bottomPad, math.max(media.viewPadding.bottom, 10) + _actionBarH + Px.s4);
+    _syncNav(actionBar && TickerMode.valuesOf(context).enabled);
+    if (widget.reselectTab != null) {
+      ref.listen(tabReselectProvider, (_, next) {
+        if (next.$1 == widget.reselectTab && _scroll.hasClients && !_selecting) {
+          _scroll.animateTo(0, duration: const Duration(milliseconds: 420), curve: Px.emphasizedDecel);
+        }
+      });
+    }
 
     final Widget body;
     if (async.hasValue) {
@@ -558,12 +695,24 @@ class _TimelineViewState extends ConsumerState<TimelineView> with SingleTickerPr
               // A picker shares tiles (and hero tags) with the Photos tab
               // under it; heroes off keeps them from flying on push.
               Positioned.fill(child: _picking ? HeroMode(enabled: false, child: body) : body),
+              if (widget.floatingTop || _selecting) const Positioned(left: 0, right: 0, top: 0, child: _TopScrim()),
               Positioned(left: 0, right: 0, top: 0, child: _topBar(context, wide)),
+              Positioned(left: 0, right: 0, bottom: 0, child: _actionBar(context, actionBar)),
             ],
           ),
         ),
       ),
     );
+  }
+
+  /// Hides the shell's nav while this timeline's action bar is up (and only
+  /// while its tab is the one showing).
+  void _syncNav(bool hide) {
+    if (hide == _navHidden) return;
+    _navHidden = hide;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _navHidden == hide) _nav.set(this, hide);
+    });
   }
 
   Widget _grid(BuildContext context, TimelineData d) {
@@ -615,7 +764,7 @@ class _TimelineViewState extends ConsumerState<TimelineView> with SingleTickerPr
                     // Scroll deltas (not UserScrollNotification) so touch, mouse wheel and trackpad all
                     // hide the bar; a small dead zone keeps it from flickering on tiny reversals.
                     onNotification: (n) {
-                      if (n.metrics.axis != Axis.vertical) return false;
+                      if (n.metrics.axis != Axis.vertical || widget.floatingTop) return false;
                       final d = n.scrollDelta ?? 0;
                       if (n.metrics.pixels <= _topPad) {
                         _barDrift = 0;
@@ -683,7 +832,12 @@ class _TimelineViewState extends ConsumerState<TimelineView> with SingleTickerPr
         }
         return const SizedBox.shrink();
       case ItemKind.month:
-        return MonthHeader(title: monthTitle(it.month));
+        return MonthHeader(
+          title: monthTitle(it.month),
+          selecting: _selecting,
+          allSelected: _monthSelected(l, it.monthIndex),
+          onToggle: () => _toggleMonth(it.month),
+        );
       case ItemKind.day:
         final (from, to) = l.dayRange(i);
         var all = _selecting;
@@ -731,25 +885,107 @@ class _TimelineViewState extends ConsumerState<TimelineView> with SingleTickerPr
   }
 
   Widget _topBar(BuildContext context, bool wide) {
-    final scheme = Theme.of(context).colorScheme;
-    final t = Theme.of(context).textTheme;
-    final top = MediaQuery.paddingOf(context).top;
     final Widget content;
-    final acts = widget.selectionActions ?? selectionActionsFor(widget.query.view);
-    final fit = wide ? acts.length : (acts.length > 4 ? 3 : acts.length);
-    final shown = acts.take(fit).toList(), more = acts.skip(fit).toList();
-    if (_picking) {
-      final p = widget.pick!;
-      content = Row(
-        key: const ValueKey('pick'),
-        children: [
-          const SizedBox(width: Px.s1),
-          IconButton(tooltip: 'Cancel', onPressed: () => Navigator.maybePop(context), icon: const Icon(Icons.close_rounded)),
-          const SizedBox(width: Px.s1),
-          Expanded(
-            child: Text(_selected.isEmpty ? 'Select photos' : '${_selected.length} selected', style: t.titleLarge?.copyWith(fontWeight: FontWeight.w600)),
+    if (_selecting) {
+      content = _selectionTop(context);
+    } else if (widget.floatingTop) {
+      content = _floatingTop(context);
+    } else {
+      content = _classicBar(context, wide);
+    }
+    return AnimatedSwitcher(
+      duration: Px.fast,
+      switchInCurve: Px.emphasizedDecel,
+      transitionBuilder: (c, a) => FadeTransition(
+        opacity: a,
+        child: SlideTransition(
+          position: Tween(begin: const Offset(0, -0.15), end: Offset.zero).animate(a),
+          child: c,
+        ),
+      ),
+      child: content,
+    );
+  }
+
+  /// Row of floating pills just under the status bar.
+  Widget _pillRow(BuildContext context, {required Key key, required List<Widget> children, bool spread = false}) => Padding(
+    key: key,
+    padding: EdgeInsets.fromLTRB(Px.s3, MediaQuery.paddingOf(context).top + (_barH - _pillH) / 2, Px.s3, 0),
+    child: SizedBox(
+      height: _pillH,
+      child: Row(mainAxisAlignment: spread ? MainAxisAlignment.spaceBetween : MainAxisAlignment.start, children: children),
+    ),
+  );
+
+  /// Photos: account and backup status, the month in view, and the grid menu.
+  Widget _floatingTop(BuildContext context) => _pillRow(
+    context,
+    key: const ValueKey('float'),
+    children: [
+      // Capped so a busy backup label ("Backing up · 12,345") cannot push
+      // the month pill off; it scales down instead.
+      ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * 0.42),
+        child: GlassSurface(
+          radius: _pillH / 2,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Row(mainAxisSize: MainAxisSize.min, children: [const AccountButton(), ...widget.actions]),
+            ),
           ),
+        ),
+      ),
+      const SizedBox(width: Px.s2),
+      Expanded(child: Center(child: _monthPill(context))),
+      const SizedBox(width: Px.s2),
+      _GlassIconButton(key: const ValueKey('grid-menu'), icon: Icons.more_horiz_rounded, tooltip: 'Grid options', onTap: () => _showGridMenu(context)),
+    ],
+  );
+
+  /// Selecting: close and count on the left; the month select-all (or the
+  /// pick button) on the right. The actions live in the bar at the bottom.
+  Widget _selectionTop(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final n = _selected.length;
+    final p = widget.pick;
+    return _pillRow(
+      context,
+      key: const ValueKey('sel'),
+      spread: true,
+      children: [
+        Flexible(
+          child: GlassSurface(
+            radius: _pillH / 2,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _RoundIcon(
+                  icon: Icons.close_rounded,
+                  tooltip: _picking ? 'Cancel' : 'Clear selection',
+                  onTap: _picking ? () => Navigator.maybePop(context) : _clearSelection,
+                ),
+                Flexible(
+                  child: Padding(
+                    padding: const EdgeInsets.only(right: Px.s4),
+                    child: Text(
+                      n == 0 ? 'Select photos' : '$n selected',
+                      maxLines: 1,
+                      softWrap: false,
+                      overflow: TextOverflow.fade,
+                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, letterSpacing: -0.2, color: scheme.onSurface),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(width: Px.s2),
+        if (p != null)
           FilledButton(
+            style: FilledButton.styleFrom(minimumSize: const Size(0, _pillH), shape: const StadiumBorder()),
             onPressed: _selected.isEmpty || _pickBusy
                 ? null
                 : () async {
@@ -761,80 +997,233 @@ class _TimelineViewState extends ConsumerState<TimelineView> with SingleTickerPr
                     }
                   },
             child: _pickBusy ? const SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2)) : Text(p.label),
+          )
+        else
+          _monthPill(context),
+      ],
+    );
+  }
+
+  /// The month under the top controls. Tapping it selects every photo of
+  /// that month (tap again to unselect them).
+  Widget _monthPill(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return ListenableBuilder(
+      listenable: Listenable.merge([_scroll, _layoutTick]),
+      builder: (context, _) {
+        final l = _layout;
+        final m = l == null ? -1 : _monthInView(l);
+        if (l == null || m < 0) return const SizedBox.shrink();
+        final month = l.monthKeys[m];
+        final title = monthTitle(month);
+        final all = _monthSelected(l, m);
+        return Semantics(
+          button: true,
+          label: title,
+          hint: all ? 'Unselect all of $title' : 'Select all of $title',
+          excludeSemantics: true,
+          child: GlassSurface(
+            key: const ValueKey('month-pill'),
+            radius: _pillH / 2,
+            child: Material(
+              type: MaterialType.transparency,
+              child: InkWell(
+                customBorder: const StadiumBorder(),
+                onTap: () => _toggleMonth(month),
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(_selecting ? 10 : 18, 0, 18, 0),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (_selecting) ...[SelectCheck(selected: all, size: 22, onSurface: true), const SizedBox(width: Px.s2)],
+                      Flexible(
+                        child: MediaQuery.withClampedTextScaling(
+                          maxScaleFactor: 1.3,
+                          child: AnimatedSwitcher(
+                            duration: Px.fast,
+                            child: Text(
+                              title,
+                              key: ValueKey(title),
+                              maxLines: 1,
+                              softWrap: false,
+                              overflow: TextOverflow.fade,
+                              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, letterSpacing: -0.2, color: scheme.onSurface),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
           ),
-          const SizedBox(width: Px.s3),
+        );
+      },
+    );
+  }
+
+  /// Albums, trash and the other collections: a title bar that hides on scroll.
+  Widget _classicBar(BuildContext context, bool wide) {
+    final t = Theme.of(context).textTheme;
+    final top = MediaQuery.paddingOf(context).top;
+    final content = Row(
+      children: [
+        const SizedBox(width: Px.s2),
+        ?widget.leading,
+        if (widget.leading == null) const SizedBox(width: Px.s2),
+        if (widget.showLogo && !wide) ...[const PxLogo(size: 26), const SizedBox(width: Px.s3)],
+        Expanded(
+          child: Text(
+            widget.title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: t.titleLarge?.copyWith(fontWeight: FontWeight.w700, letterSpacing: -0.3),
+          ),
+        ),
+        if (wide) ...[
+          IconButton(tooltip: 'Smaller (Ctrl -)', onPressed: _zoom > 0 ? () => _stepZoom(-1) : null, icon: const Icon(Icons.zoom_out_rounded)),
+          IconButton(tooltip: 'Larger (Ctrl +)', onPressed: _zoom < zoomLevels.length - 1 ? () => _stepZoom(1) : null, icon: const Icon(Icons.zoom_in_rounded)),
         ],
-      );
-    } else if (_selecting) {
-      content = Row(
-        key: const ValueKey('sel'),
-        children: [
-          const SizedBox(width: Px.s1),
-          IconButton(tooltip: 'Clear selection', onPressed: _clearSelection, icon: const Icon(Icons.close_rounded)),
-          const SizedBox(width: Px.s1),
-          Expanded(
-            child: Text('${_selected.length} selected', style: t.titleLarge?.copyWith(fontWeight: FontWeight.w600)),
-          ),
-          for (final a in shown) IconButton(tooltip: a.label, onPressed: () => _run(a), icon: Icon(a.icon)),
-          if (more.isNotEmpty)
-            PopupMenuButton<SelAction>(
-              tooltip: 'More',
-              icon: const Icon(Icons.more_vert_rounded),
-              onSelected: _run,
-              itemBuilder: (_) => [
-                for (final a in more)
-                  PopupMenuItem(
-                    value: a,
+        ...widget.actions,
+        if (!wide && widget.leading == null) const AccountButton(),
+        const SizedBox(width: Px.s3),
+      ],
+    );
+    return ValueListenableBuilder<bool>(
+      key: const ValueKey('title'),
+      valueListenable: _barShown,
+      builder: (context, shown, child) =>
+          AnimatedSlide(offset: shown ? Offset.zero : const Offset(0, -1), duration: Px.medium, curve: Px.emphasized, child: child),
+      child: GlassBar(
+        top: false,
+        child: Container(
+          padding: EdgeInsets.only(top: top),
+          height: top + _barH,
+          child: content,
+        ),
+      ),
+    );
+  }
+
+  /// Floating frosted bar of selection actions, where the nav normally sits.
+  Widget _actionBar(BuildContext context, bool show) {
+    final media = MediaQuery.of(context);
+    final reduceMotion = media.disableAnimations;
+    final acts = widget.selectionActions ?? selectionActionsFor(widget.query.view);
+    final shown = acts.length > 5 ? acts.take(4).toList() : acts;
+    final more = acts.length > 5 ? acts.skip(4).toList() : const <SelAction>[];
+    final l = _layout;
+    // The heart reads as "unfavorite" when every selected photo has one already.
+    final allFav = show && l != null && _selected.isNotEmpty && _selected.every((id) => l.flatIndex[id] != null && l.flat[l.flatIndex[id]!].isFavorite);
+    return IgnorePointer(
+      ignoring: !show,
+      child: AnimatedSlide(
+        offset: show ? Offset.zero : const Offset(0, 1.4),
+        duration: reduceMotion ? Duration.zero : Px.medium,
+        curve: Px.emphasized,
+        child: AnimatedOpacity(
+          opacity: show ? 1 : 0,
+          duration: reduceMotion ? Duration.zero : Px.fast,
+          child: Padding(
+            padding: EdgeInsets.only(bottom: math.max(media.viewPadding.bottom, 10)),
+            child: Center(
+              heightFactor: 1,
+              child: SizedBox(
+                key: const ValueKey('action-bar'),
+                width: math.min(media.size.width - 24, 560),
+                height: _actionBarH,
+                child: GlassSurface(
+                  radius: _actionBarH / 2,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
                     child: Row(
                       children: [
-                        Icon(a.icon, size: 20),
-                        const SizedBox(width: Px.s3),
-                        Text(a.label),
+                        for (final a in shown)
+                          Expanded(
+                            child: _ActionButton(
+                              icon: a.action == 'favorite' && allFav ? Icons.favorite_rounded : a.icon,
+                              label: a.action == 'favorite' && allFav ? 'Unfavorite' : shortActionLabel(a),
+                              tooltip: a.label,
+                              onTap: () => _run(a),
+                            ),
+                          ),
+                        if (more.isNotEmpty)
+                          Expanded(
+                            child: _ActionButton(icon: Icons.more_horiz_rounded, label: 'More', tooltip: 'More', onTap: () => _moreActions(context, more)),
+                          ),
                       ],
                     ),
                   ),
-              ],
+                ),
+              ),
             ),
-          const SizedBox(width: Px.s2),
-        ],
-      );
-    } else {
-      content = Row(
-        key: const ValueKey('title'),
-        children: [
-          const SizedBox(width: Px.s2),
-          ?widget.leading,
-          if (widget.leading == null) const SizedBox(width: Px.s2),
-          if (widget.showLogo && !wide) ...[const PxLogo(size: 26), const SizedBox(width: Px.s3)],
-          Expanded(
-            child: Text(widget.title, style: t.titleLarge?.copyWith(fontWeight: FontWeight.w700, letterSpacing: -0.3)),
           ),
-          if (wide) ...[
-            IconButton(tooltip: 'Smaller (Ctrl -)', onPressed: _zoom > 0 ? () => _stepZoom(-1) : null, icon: const Icon(Icons.zoom_out_rounded)),
-            IconButton(
-              tooltip: 'Larger (Ctrl +)',
-              onPressed: _zoom < zoomLevels.length - 1 ? () => _stepZoom(1) : null,
-              icon: const Icon(Icons.zoom_in_rounded),
-            ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _moreActions(BuildContext context, List<SelAction> more) async {
+    final picked = await showModalBottomSheet<SelAction>(
+      context: context,
+      useRootNavigator: true,
+      showDragHandle: true,
+      builder: (c) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final a in more) ListTile(leading: Icon(a.icon), title: Text(a.label), onTap: () => Navigator.pop(c, a)),
+            const SizedBox(height: Px.s2),
           ],
-          ...widget.actions,
-          if (!wide && widget.leading == null) const AccountButton(),
-          const SizedBox(width: Px.s3),
-        ],
-      );
-    }
-    return ValueListenableBuilder<bool>(
-      valueListenable: _barShown,
-      builder: (context, shown, child) =>
-          AnimatedSlide(offset: shown || _selecting ? Offset.zero : const Offset(0, -1), duration: Px.medium, curve: Px.emphasized, child: child),
-      child: GlassBar(
-        top: false,
-        child: AnimatedContainer(
-          duration: Px.fast,
-          color: _selecting ? scheme.primaryContainer.withValues(alpha: 0.35) : Colors.transparent,
-          padding: EdgeInsets.only(top: top),
-          height: top + _barH,
-          child: AnimatedSwitcher(duration: Px.fast, child: content),
+        ),
+      ),
+    );
+    if (picked != null && mounted) await _run(picked);
+  }
+
+  /// Google's "Personalize your grid" menu: dates, feature tiles, and the
+  /// grid size (the same levels pinch-zoom steps through).
+  Future<void> _showGridMenu(BuildContext context) {
+    final top = MediaQuery.paddingOf(context).top + _barH;
+    return showGeneralDialog<void>(
+      context: context,
+      useRootNavigator: true,
+      barrierDismissible: true,
+      barrierLabel: 'Close grid options',
+      barrierColor: Colors.black.withValues(alpha: 0.12),
+      transitionDuration: Px.medium,
+      transitionBuilder: (c, a, _, child) {
+        final v = Px.emphasizedDecel.transform(a.value);
+        return Opacity(
+          opacity: v,
+          child: Transform.scale(scale: 0.92 + 0.08 * v, alignment: Alignment.topRight, child: child),
+        );
+      },
+      pageBuilder: (c, _, _) => Align(
+        alignment: Alignment.topRight,
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(Px.s3, top, Px.s3, math.max(MediaQuery.viewPaddingOf(c).bottom, Px.s3)),
+          child: StatefulBuilder(
+            // Rebuilt after each change so the menu mirrors the grid behind it.
+            builder: (c, rebuild) => GridMenu(
+              zoom: _zoom,
+              showDays: _showDays,
+              features: _features,
+              onZoom: (z) {
+                _setZoom(z);
+                rebuild(() {});
+              },
+              onShowDays: (v) {
+                _setGridPref(days: v);
+                rebuild(() {});
+              },
+              onFeatures: (v) {
+                _setGridPref(features: v);
+                rebuild(() {});
+              },
+            ),
+          ),
         ),
       ),
     );
@@ -880,5 +1269,201 @@ class _ZoomAwarePhysics extends ScrollPhysics {
     final k = HardwareKeyboard.instance;
     if (k.isControlPressed || k.isMetaPressed) return false;
     return super.shouldAcceptUserOffset(position);
+  }
+}
+
+/// Soft fade under the status bar so the clock and the floating pills stay
+/// readable over photos scrolling beneath them.
+class _TopScrim extends StatelessWidget {
+  const _TopScrim();
+
+  @override
+  Widget build(BuildContext context) {
+    final surface = Theme.of(context).colorScheme.surface;
+    return IgnorePointer(
+      child: Container(
+        height: MediaQuery.paddingOf(context).top + _barH * 0.9,
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [surface.withValues(alpha: 0.78), surface.withValues(alpha: 0.35), surface.withValues(alpha: 0)],
+            stops: const [0, 0.55, 1],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Plain round icon button (inside a glass pill).
+class _RoundIcon extends StatelessWidget {
+  const _RoundIcon({required this.icon, required this.tooltip, required this.onTap});
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => Tooltip(
+    message: tooltip,
+    child: Material(
+      type: MaterialType.transparency,
+      child: InkResponse(
+        radius: _pillH / 2,
+        onTap: onTap,
+        child: SizedBox.square(
+          dimension: _pillH,
+          child: Icon(icon, size: 22, color: Theme.of(context).colorScheme.onSurface),
+        ),
+      ),
+    ),
+  );
+}
+
+/// A round glass button of its own (the ••• grid menu).
+class _GlassIconButton extends StatelessWidget {
+  const _GlassIconButton({super.key, required this.icon, required this.tooltip, required this.onTap});
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => SizedBox.square(
+    dimension: _pillH,
+    child: GlassSurface(
+      radius: _pillH / 2,
+      child: _RoundIcon(
+        icon: icon,
+        tooltip: tooltip,
+        onTap: () {
+          HapticFeedback.selectionClick();
+          onTap();
+        },
+      ),
+    ),
+  );
+}
+
+/// Icon over a short label, one slot of the selection action bar.
+class _ActionButton extends StatelessWidget {
+  const _ActionButton({required this.icon, required this.label, required this.tooltip, required this.onTap});
+  final IconData icon;
+  final String label;
+  final String tooltip;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Tooltip(
+      message: tooltip,
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          customBorder: const StadiumBorder(),
+          onTap: () {
+            HapticFeedback.selectionClick();
+            onTap();
+          },
+          child: MediaQuery.withClampedTextScaling(
+            maxScaleFactor: 1.15,
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(icon, size: 22, color: scheme.onSurface),
+                const SizedBox(height: 3),
+                Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: scheme.onSurface.withValues(alpha: 0.85)),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The frosted "Personalize your grid" card behind the ••• button.
+class GridMenu extends StatelessWidget {
+  const GridMenu({
+    super.key,
+    required this.zoom,
+    required this.showDays,
+    required this.features,
+    required this.onZoom,
+    required this.onShowDays,
+    required this.onFeatures,
+  });
+
+  final int zoom;
+  final bool showDays;
+  final bool features;
+  final ValueChanged<int> onZoom;
+  final ValueChanged<bool> onShowDays;
+  final ValueChanged<bool> onFeatures;
+
+  static const _icons = [Icons.calendar_view_month_rounded, Icons.view_comfy_rounded, Icons.grid_view_rounded, Icons.view_module_rounded];
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final level = zoomLevels[zoom];
+    final head = TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: scheme.onSurfaceVariant, letterSpacing: 0.1);
+    Widget toggle(String title, String sub, bool value, bool enabled, ValueChanged<bool> on) => SwitchListTile(
+      dense: true,
+      contentPadding: const EdgeInsets.symmetric(horizontal: Px.s4),
+      title: Text(title, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+      subtitle: Text(enabled ? sub : 'Not in this layout', style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant)),
+      value: value && enabled,
+      onChanged: enabled ? on : null,
+    );
+    return SizedBox(
+      width: 300,
+      child: GlassSurface(
+        radius: Px.rLg,
+        child: Material(
+          type: MaterialType.transparency,
+          // Scrolls in landscape or with very large text instead of overflowing.
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.symmetric(vertical: Px.s3),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(Px.s4, Px.s1, Px.s4, Px.s1),
+                  child: Text('Personalize your grid', style: head),
+                ),
+                toggle('Show dates', 'A header for every day', showDays, level.days, onShowDays),
+                toggle('Feature photos', 'Videos and favorites show bigger', features, level.features, onFeatures),
+                Divider(height: Px.s5, indent: Px.s4, endIndent: Px.s4, color: scheme.outlineVariant.withValues(alpha: 0.4)),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(Px.s4, 0, Px.s4, Px.s1),
+                  child: Text('Layout', style: head),
+                ),
+                // Biggest tiles first, like Google's Day / Week / Month.
+                for (var z = zoomLevels.length - 1; z >= 0; z--)
+                  ListTile(
+                    dense: true,
+                    contentPadding: const EdgeInsets.symmetric(horizontal: Px.s4),
+                    leading: Icon(_icons[z % _icons.length], size: 22, color: z == zoom ? scheme.primary : scheme.onSurfaceVariant),
+                    title: Text(
+                      zoomLevels[z].label,
+                      style: TextStyle(fontSize: 15, fontWeight: z == zoom ? FontWeight.w700 : FontWeight.w500, color: z == zoom ? scheme.primary : null),
+                    ),
+                    trailing: z == zoom ? Icon(Icons.check_rounded, color: scheme.primary) : null,
+                    selected: z == zoom,
+                    onTap: () => onZoom(z),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }

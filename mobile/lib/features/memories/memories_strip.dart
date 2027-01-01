@@ -14,13 +14,9 @@ const _cardW = 160.0;
 const _cardH = _cardW * 3 / 2;
 const memoriesStripHeight = _cardH + Px.s6;
 
-/// Width of the timeline's fast-scroll handle, kept free on the right so the
-/// handle never lands on a card.
-const _scrubberGutter = 52.0;
-
 /// The Photos tab: the timeline with the memories carousel as its header.
 /// The header is left out entirely when there is nothing to look back on, so
-/// the grid keeps starting right under the title bar.
+/// the grid keeps starting right under the floating controls.
 class PhotosTimeline extends ConsumerWidget {
   const PhotosTimeline({super.key});
 
@@ -29,8 +25,9 @@ class PhotosTimeline extends ConsumerWidget {
     final cards = ref.watch(memoriesProvider).value ?? const <MemoryCard>[];
     return TimelineView(
       title: 'Photos',
-      showLogo: true,
-      actions: const [BackupStatusButton(), SizedBox(width: Px.s2)],
+      floatingTop: true,
+      reselectTab: 0,
+      actions: const [BackupStatusButton(flat: true)],
       header: cards.isEmpty ? null : const MemoriesStrip(),
       headerHeight: cards.isEmpty ? 0 : memoriesStripHeight,
     );
@@ -47,18 +44,17 @@ class MemoriesStrip extends ConsumerWidget {
     if (cards.isEmpty) return const SizedBox.shrink();
     return SizedBox(
       height: memoriesStripHeight,
-      child: Padding(
-        padding: const EdgeInsets.only(right: _scrubberGutter),
-        child: ListView.separated(
-          scrollDirection: Axis.horizontal,
-          physics: const PageScrollPhysics(),
-          padding: const EdgeInsets.fromLTRB(Px.s4, 0, Px.s2, Px.s6),
-          itemCount: cards.length,
-          separatorBuilder: (_, _) => const SizedBox(width: Px.s3),
-          itemBuilder: (context, i) => MemoryCardTile(
-            card: cards[i],
-            onTap: () => openStory(context, cards: cards, initial: i),
-          ),
+      // Edge to edge: cards scroll off the right side of the screen, not into
+      // an empty gutter (the fast-scroll handle is hidden while at rest).
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
+        padding: const EdgeInsets.fromLTRB(Px.s4, 0, Px.s4, Px.s6),
+        itemCount: cards.length,
+        separatorBuilder: (_, _) => const SizedBox(width: Px.s2),
+        itemBuilder: (context, i) => MemoryCardTile(
+          card: cards[i],
+          onTap: () => openStory(context, cards: cards, initial: i),
         ),
       ),
     );

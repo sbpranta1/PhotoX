@@ -72,6 +72,9 @@ void main() {
     expect(find.text('Jun 2024'), findsOneWidget);
     expect(find.byType(MemoryWindowClipper), findsNothing);
     expect(tester.widgetList<ClipPath>(find.byType(ClipPath)).where((c) => c.clipper is MemoryWindowClipper).length, 2);
+    // Edge to edge: no empty gutter on the right for cards to vanish into.
+    final screen = tester.view.physicalSize.width / tester.view.devicePixelRatio;
+    expect(tester.getRect(find.byType(ListView)).right, screen);
   });
 
   testWidgets('an empty feed hides the strip', (tester) async {
